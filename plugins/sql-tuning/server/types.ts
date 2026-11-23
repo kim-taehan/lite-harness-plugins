@@ -120,7 +120,8 @@ export interface ImpactInfo {
   indexUsage?: { name: string; uses: number; lastUsed?: string }[]
 }
 
-export type TopBy = 'elapsed' | 'cpu' | 'executions'
+/** elapsed — 1회 평균 시간, total — 전체 시간(실행 횟수 × 평균, 총 부하), cpu — 전체 CPU, executions — 실행 횟수 */
+export type TopBy = 'elapsed' | 'total' | 'cpu' | 'executions'
 
 /** DB 하나 — 접속은 어댑터가 쥐고 다시 쓴다. 문장 검사(guard.ts)는 도구가 먼저 한다 */
 export interface Adapter {

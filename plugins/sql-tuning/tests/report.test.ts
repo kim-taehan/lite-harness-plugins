@@ -40,6 +40,20 @@ describe('결과서 렌더러', () => {
     expect(html).toContain('@media print')
   })
 
+  it('buffers 가 있으면 첫 칸은 읽은 블록(중앙값), 표에도 블록 — 없으면 시간 칸 그대로', () => {
+    const withBlocks = { ...win, compare: win.compare.map((set, at) => ({ ...set, original: { ...set.original, buffers: [33551, 40000, 30000][at]! }, candidate: { ...set.candidate, buffers: [6, 9, 3][at]! } })) }
+    const parsed = parseReport(JSON.parse(JSON.stringify(withBlocks)) as Record<string, unknown>)
+    expect(parsed.ok && parsed.input.compare[0]!.original.buffers).toBe(33551)
+    const html = render(withBlocks)
+    expect(html).toContain('읽은 블록 (중앙값)')
+    expect(html).toContain('<span class="was">33,551</span> <span class="arrow">→</span> 6</dd>')
+    expect(html).toContain('100% 줄어듦 · 시간 1,611 → 88ms')
+    expect(html).toContain('33,551 블록')
+    expect(html).not.toContain('<dt>실측 시간 (중앙값)</dt>')
+    expect(render(win)).toContain('<dt>실측 시간 (중앙값)</dt>')
+    expect(render(win)).not.toContain('읽은 블록 (중앙값)')
+  })
+
   it('적용 보류 — 판정 · 참고 표시 · 원인 · 인덱스 없음, 실패를 숨기지 않는다', () => {
     const html = render(hold)
     expect(html).toContain('적용 보류')

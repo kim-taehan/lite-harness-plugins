@@ -234,7 +234,7 @@ export class OracleAdapter implements Adapter {
 
   async topQueries(by: TopBy, limit: number): Promise<TopQuery[]> {
     const connection = await this.db()
-    const order = { elapsed: 'elapsed_time / GREATEST(executions, 1)', cpu: 'cpu_time', executions: 'executions' }[by]
+    const order = { elapsed: 'elapsed_time / GREATEST(executions, 1)', total: 'elapsed_time', cpu: 'cpu_time', executions: 'executions' }[by]
     const result = await connection.execute(
       `SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, cpu_time / 1000 FROM v$sqlarea
        WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID

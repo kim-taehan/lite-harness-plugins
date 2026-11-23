@@ -16,7 +16,8 @@ export type Verdict = 'ok' | 'hold'
 export type Level = 'low' | 'medium' | 'high' | 'unknown'
 export type RuleStatus = 'applied' | 'already' | 'failed' | 'not_fixed'
 export interface PlanSide { op: string; detail?: string }
-export interface RunSide { rows: number; checksum: string; ms: number }
+/** buffers — compare 가 찍은 논리 읽기(블록). Oracle 판단의 첫 기준 */
+export interface RunSide { rows: number; checksum: string; ms: number; buffers?: number }
 export type ComboResult = 'better' | 'same' | 'worse'
 /** 동적 쿼리 조건 조합 하나의 전후 결과 — compare 세트와 별개로 조합마다 한 줄 */
 export interface Combination { label: string; result: ComboResult; note?: string }
@@ -153,7 +154,8 @@ function runSide(c: Check, o: Record<string, unknown>, key: string, at: string):
   const rows = c.num(side, 'rows', `${at}${key}.`, true)
   const ms = c.num(side, 'ms', `${at}${key}.`, true)
   const checksum = c.str(side, 'checksum', `${at}${key}.`, true, 100)
-  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum }
+  const buffers = c.num(side, 'buffers', `${at}${key}.`, false)
+  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum, ...(buffers !== undefined && { buffers }) }
 }
 
 function planSide(c: Check, o: Record<string, unknown>, key: string, at: string): PlanSide | undefined {
@@ -671,6 +673,10 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const t0 = median(input.compare.map((set) => set.original.ms))
   const t1 = median(input.compare.map((set) => set.candidate.ms))
   const sameCount = input.compare.length - differing.length
+  // 모든 세트에 buffers 가 있으면 첫 칸은 읽은 블록(Oracle 판단 기준), 시간은 그 아래 줄로
+  const blocks = input.compare.every((set) => set.original.buffers !== undefined && set.candidate.buffers !== undefined)
+  const b0 = blocks ? median(input.compare.map((set) => set.original.buffers!)) : 0
+  const b1 = blocks ? median(input.compare.map((set) => set.candidate.buffers!)) : 0
 
   const head = `<header class="head">
     <div class="eyebrow"><span class="lbl">SQL 튜닝 최종 결과서</span>${input.kind ? `<span class="chip off">${clean(input.kind)}</span>` : ''}</div>
@@ -697,12 +703,16 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     : differing.length
       ? '고친 SQL 을 그대로 쓰면 조회 결과가 달라집니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 코드에 반영하지 마세요.'
       : '이 고친 SQL 은 적용을 권하지 않습니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 이유는 아래 원인 상자에 있습니다.'
+  const lessBlocks = b1 <= b0 ? `${pct(b0, b1)}% 줄어듦` : `${pct(b1, b0)}% 늘어남`
+  const firstCell = blocks
+    ? `<div><dt>읽은 블록 (중앙값)</dt><dd><span class="was">${fmt(b0)}</span> <span class="arrow">→</span> ${fmt(b1)}</dd><span class="sub ${b1 <= b0 ? 'ok' : ''}">${lessBlocks} · 시간 ${fmt(t0)} → ${fmt(t1)}ms</span></div>`
+    : `<div><dt>실측 시간 (중앙값)</dt><dd><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub ${t1 <= t0 ? 'ok' : ''}">${speed}</span></div>`
   const cells = ok
-    ? `<div><dt>실측 시간 (중앙값)</dt><dd><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub ${t1 <= t0 ? 'ok' : ''}">${speed}</span></div>
+    ? `${firstCell}
     <div><dt>결과 일치</dt><dd>${sameCount} / ${input.compare.length}<small>바인드</small></dd><span class="sub ok">행 수 · 체크섬 모두 같음</span></div>
     ${costCell}`
     : `<div><dt>결과 일치</dt><dd class="${differing.length ? 'bad' : ''}">${sameCount} / ${input.compare.length}<small>바인드</small></dd><span class="sub">${differing.length ? `${differing.length}개에서 행 수 · 체크섬이 다름` : '행 수 · 체크섬은 모두 같음'}</span></div>
-    <div><dt>실측 시간 (중앙값)</dt><dd class="dim"><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub">참고 — 개선으로 세지 않음</span></div>
+    ${blocks ? `<div><dt>읽은 블록 (중앙값)</dt><dd class="dim"><span class="was">${fmt(b0)}</span> <span class="arrow">→</span> ${fmt(b1)}</dd><span class="sub">참고 — 개선으로 세지 않음 · 시간 ${fmt(t0)} → ${fmt(t1)}ms</span></div>` : `<div><dt>실측 시간 (중앙값)</dt><dd class="dim"><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub">참고 — 개선으로 세지 않음</span></div>`}
     ${costCell}`
   /** 글 한 덩어리 → 문단 · `코드` — 빈 줄로 문단을 나누고 백틱 안은 코드 모양으로(이스케이프한 뒤에 바꾼다) */
   const prose = (text: string): string =>
@@ -760,8 +770,8 @@ export function renderReport(input: ReportInput, context: RenderContext): string
       const diffRows = set.original.rows - set.candidate.rows
       const plus = (side: RunSide): string => `${fmt(side.rows)}${set.partial ? '+' : ''}`
       return `<tr class="${eq ? '' : 'differ'}"><td class="set"><b>바인드 ${at + 1} · ${clean(maskLabel(set.label, set.binds))}</b><span>${clean(maskBinds(set.binds))}</span></td>
-      <td data-k="원래 행 수">${plus(set.original)}</td><td class="sum" data-k="원래 체크섬">${clean(set.original.checksum)}</td><td data-k="원래 시간">${fmt(set.original.ms)} ms</td>
-      <td class="sep after ${eq ? '' : 'rowsdiff'}" data-k="고친 행 수">${plus(set.candidate)}${diffRows === 0 ? '' : `<small>${diffRows > 0 ? '−' : '+'}${fmt(Math.abs(diffRows))}행</small>`}</td><td class="sum ${eq ? '' : 'diffsum'}" data-k="고친 체크섬">${clean(set.candidate.checksum)}</td><td class="after" data-k="고친 시간">${fmt(set.candidate.ms)} ms<small>${set.candidate.ms <= set.original.ms ? `${pct(set.original.ms, set.candidate.ms)}% 빨라짐` : `${pct(set.candidate.ms, set.original.ms)}% 느려짐`}</small></td>
+      <td data-k="원래 행 수">${plus(set.original)}</td><td class="sum" data-k="원래 체크섬">${clean(set.original.checksum)}</td><td data-k="원래 시간">${fmt(set.original.ms)} ms${set.original.buffers !== undefined ? `<small>${fmt(set.original.buffers)} 블록</small>` : ''}</td>
+      <td class="sep after ${eq ? '' : 'rowsdiff'}" data-k="고친 행 수">${plus(set.candidate)}${diffRows === 0 ? '' : `<small>${diffRows > 0 ? '−' : '+'}${fmt(Math.abs(diffRows))}행</small>`}</td><td class="sum ${eq ? '' : 'diffsum'}" data-k="고친 체크섬">${clean(set.candidate.checksum)}</td><td class="after" data-k="고친 시간">${fmt(set.candidate.ms)} ms<small>${set.candidate.buffers !== undefined ? `${fmt(set.candidate.buffers)} 블록 · ` : ''}${set.candidate.ms <= set.original.ms ? `${pct(set.original.ms, set.candidate.ms)}% 빨라짐` : `${pct(set.candidate.ms, set.original.ms)}% 느려짐`}</small></td>
       <td class="v sep">${eq ? '<span class="chip ok">✓ 같음</span>' : '<span class="chip bad">✕ 다름</span>'}</td></tr>`
     })
     .join('')
@@ -774,7 +784,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const cmp = `<section class="sec long" aria-labelledby="s5"><div class="h"><h2 id="s5"><span class="no">05</span>결과 동일 확인</h2><span class="meta">바인드 값 ${input.compare.length}개로 원래 · 고친 SQL 을 실제로 실행 (compare)</span></div>
     ${comboTable}<table class="cmp"><thead><tr class="g"><th class="set" rowspan="2" style="text-align:left">바인드 값</th><th colspan="3">원래</th><th colspan="3" class="sep">고친 SQL</th><th rowspan="2" class="sep">결과</th></tr>
       <tr class="s"><th>행 수</th><th>체크섬</th><th>시간</th><th class="sep">행 수</th><th>체크섬</th><th>시간</th></tr></thead><tbody>${cmpRows}</tbody></table>
-    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간만 기록합니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p>${cause}</section>`
+    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간 · 읽은 블록만 기록합니다. 시간 · 블록은 데우기 뒤 반복 실행의 중앙값입니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p>${cause}</section>`
 
   const indexSec = (): string => {
     const i = input.index
