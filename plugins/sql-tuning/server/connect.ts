@@ -10,7 +10,10 @@ export function adapterFor(url: string, options: AdapterOptions): Adapter {
   if (scheme === 'oracle') {
     return new OracleAdapter(
       async () => {
-        const oracledb = (await import('oracledb')).default as unknown as OracleDriver & { fetchAsString: unknown[]; fetchAsBuffer: unknown[]; CLOB: unknown; NCLOB: unknown; BLOB: unknown }
+        const oracledb = (await import('oracledb')).default as unknown as OracleDriver & { fetchAsString: unknown[]; fetchAsBuffer: unknown[]; CLOB: unknown; NCLOB: unknown; BLOB: unknown; thin: boolean; initOracleClient(options: { libDir: string }): void }
+        // Oracle 11g 는 thin 모드로 붙지 못한다 — Instant Client(19c) 폴더를 주면 thick 모드로. 한 프로세스에 한 번만 부를 수 있다
+        const libDir = options.oracleClient?.trim()
+        if (libDir && oracledb.thin) oracledb.initOracleClient({ libDir })
         // LOB 은 값으로 받는다 — LOB 객체는 접속을 물고 있어 체크섬 · 결과 글로 바꿀 수 없다
         oracledb.fetchAsString = [oracledb.CLOB, oracledb.NCLOB]
         oracledb.fetchAsBuffer = [oracledb.BLOB]

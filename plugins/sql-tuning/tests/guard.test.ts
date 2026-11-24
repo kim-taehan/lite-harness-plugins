@@ -79,6 +79,11 @@ describe('sqlErrorHint', () => {
     }
   })
 
+  it('11g 에 thin 으로 붙거나(NJS-138) 클라이언트 폴더가 틀리면(DPI-1047) 할 일을 알려 준다', () => {
+    expect(sqlErrorHint('NJS-138: connections to this database server version are not supported by node-oracledb in Thin mode')).toContain('SQL_TUNING_ORACLE_CLIENT')
+    expect(sqlErrorHint('DPI-1047: Cannot locate a 64-bit Oracle Client library')).toContain('Instant Client 19c')
+  })
+
   it('그 밖의 오류에는 아무것도 덧붙이지 않는다', () => {
     expect(sqlErrorHint('ORA-01017: invalid username/password; logon denied')).toBe('')
     expect(sqlErrorHint('')).toBe('')

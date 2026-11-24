@@ -25,6 +25,9 @@ export interface OracleDriver {
   getConnection(config: { user: string; password: string; connectString: string }): Promise<OracleConnection>
 }
 
+/** 정렬한 결과의 앞 n 행 — 11g 에는 FETCH FIRST 가 없어 ROWNUM 으로 감싼다(12c 이상도 같다). n 은 '1' 이나 바인드 이름 */
+export const firstRows = (sql: string, n: string): string => `SELECT * FROM (${sql}) WHERE ROWNUM <= ${n}`
+
 /** oracle://user:pass@host:1521/service → 접속 설정 */
 export function oracleConfig(url: string): { user: string; password: string; connectString: string } {
   const parsed = new URL(url)
@@ -149,9 +152,9 @@ export class OracleAdapter implements Adapter {
   /** 테이블 찾기 — 스키마를 안 주면 접속 사용자 것 먼저, 없으면 보이는 첫 것 */
   private async findTable(connection: OracleConnection, table: string, schema?: string): Promise<unknown[] | undefined> {
     const found = await connection.execute(
-      `SELECT owner, table_name, num_rows, blocks, TO_CHAR(last_analyzed, 'YYYY-MM-DD HH24:MI') FROM all_tables
+      firstRows(`SELECT owner, table_name, num_rows, blocks, TO_CHAR(last_analyzed, 'YYYY-MM-DD HH24:MI') FROM all_tables
        WHERE table_name = UPPER(:t) AND owner = COALESCE(UPPER(:s), owner)
-       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END FETCH FIRST 1 ROWS ONLY`,
+       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END`, '1'),
       { t: table, s: schema ?? null },
     )
     return found.rows?.[0]
@@ -213,12 +216,12 @@ export class OracleAdapter implements Adapter {
   /** 테이블이 아니면 뷰 — 정의(12c+ TEXT_VC 앞 4000자, 없으면 LONG 열 TEXT)와 바탕 테이블 */
   private async viewInfo(connection: OracleConnection, view: string, schema?: string): Promise<TableInfo | undefined> {
     const found = await connection.execute(
-      `SELECT owner, view_name, text_vc FROM all_views
+      firstRows(`SELECT owner, view_name, text_vc FROM all_views
        WHERE view_name = UPPER(:v) AND owner = COALESCE(UPPER(:s), owner)
-       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END FETCH FIRST 1 ROWS ONLY`,
+       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END`, '1'),
       { v: view, s: schema ?? null },
     ).catch(() => connection.execute(
-      `SELECT owner, view_name, text FROM all_views WHERE view_name = UPPER(:v) AND owner = COALESCE(UPPER(:s), owner) FETCH FIRST 1 ROWS ONLY`,
+      `SELECT owner, view_name, text FROM all_views WHERE view_name = UPPER(:v) AND owner = COALESCE(UPPER(:s), owner) AND ROWNUM = 1`,
       { v: view, s: schema ?? null },
     ))
     const row = found.rows?.[0]
@@ -236,9 +239,9 @@ export class OracleAdapter implements Adapter {
     const connection = await this.db()
     const order = { elapsed: 'elapsed_time / GREATEST(executions, 1)', total: 'elapsed_time', cpu: 'cpu_time', executions: 'executions' }[by]
     const result = await connection.execute(
-      `SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, cpu_time / 1000 FROM v$sqlarea
+      firstRows(`SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, cpu_time / 1000 FROM v$sqlarea
        WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
-         AND sql_text NOT LIKE '%OPT_DYN_SAMP%' ORDER BY ${order} DESC FETCH FIRST :n ROWS ONLY`,
+         AND sql_text NOT LIKE '%OPT_DYN_SAMP%' ORDER BY ${order} DESC`, ':n'),
       { n: limit },
     )
     return (result.rows ?? []).map(([sql, executions, totalMs, cpuMs]) => ({
@@ -301,10 +304,10 @@ export class OracleAdapter implements Adapter {
     if (!row) return undefined
     const [owner, name] = row
     const queries = await connection.execute(
-      `SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, command_type FROM v$sqlarea
+      firstRows(`SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, command_type FROM v$sqlarea
        WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
          AND DBMS_LOB.INSTR(UPPER(sql_fulltext), :t) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
-       ORDER BY elapsed_time DESC FETCH FIRST :n ROWS ONLY`,
+       ORDER BY elapsed_time DESC`, ':n'),
       { t: String(name), n: limit },
     )
     const writes = await connection
@@ -337,10 +340,10 @@ export class OracleAdapter implements Adapter {
   async captured(fragment: string, limit: number): Promise<CapturedSql[]> {
     const connection = await this.db()
     const found = await connection.execute(
-      `SELECT sql_id, DBMS_LOB.SUBSTR(sql_fulltext, 2000, 1), executions, elapsed_time / 1000 FROM v$sqlarea
+      firstRows(`SELECT sql_id, DBMS_LOB.SUBSTR(sql_fulltext, 2000, 1), executions, elapsed_time / 1000 FROM v$sqlarea
        WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
          AND DBMS_LOB.INSTR(UPPER(sql_fulltext), UPPER(:f)) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
-       ORDER BY elapsed_time DESC FETCH FIRST :n ROWS ONLY`,
+       ORDER BY elapsed_time DESC`, ':n'),
       { f: fragment, n: limit },
     )
     const out: CapturedSql[] = []

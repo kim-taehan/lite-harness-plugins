@@ -85,6 +85,12 @@ export function sqlErrorHint(message: string): string {
   if (/ORA-00907|ORA-00933|ORA-00923|ORA-00936|ORA-00905/i.test(message)) {
     return 'Hint: this is a SQL syntax error. The tool passes the SQL to the database as written, so first compare the SQL you sent with your source character by character — a space inside an identifier (AD BK_ID instead of ADBK_ID), a missing comma or parenthesis, a typo in a keyword. Do not conclude that the tool cannot parse a construct; confirm column names with table_info and send the corrected SQL again.'
   }
+  if (/NJS-138/i.test(message)) {
+    return 'Hint: this database is older than Oracle 12.1 (for example 11g), which the default thin mode cannot reach. Tell the user to set SQL_TUNING_ORACLE_CLIENT to a 64-bit Oracle Instant Client 19c folder and use the 11g package of this server (it ships node_modules/oracledb with the native library). Do not retry until then.'
+  }
+  if (/DPI-1047/i.test(message)) {
+    return 'Hint: SQL_TUNING_ORACLE_CLIENT is set, but no 64-bit Oracle Client library was found there. Tell the user to point it at an unzipped 64-bit Instant Client 19c folder (the one that contains oci.dll, libclntsh.so or libclntsh.dylib), or to remove it when the database is 12.1 or later. Do not retry until then.'
+  }
   if (/ORA-01722/i.test(message)) {
     return 'Hint: ORA-01722 (invalid number) means a string was converted to a number and one value is not numeric. A rewrite that removes an implicit conversion (for example comparing a VARCHAR2 column with a number, or TO_NUMBER on a column) exposes such rows. Count them with query (for example SELECT COUNT(*) FROM t WHERE NOT REGEXP_LIKE(col, \'^-?[0-9.]+$\')) before choosing the comparison type; do not hide the error with a conversion that changes the result.'
   }

@@ -133,6 +133,9 @@ describe('Oracle top_queries', () => {
     await adapter.topQueries('elapsed', 5)
     const orders = sent.filter((sql) => sql.includes('v$sqlarea')).map((sql) => /ORDER BY (.+?) DESC/.exec(sql)?.[1])
     expect(orders).toEqual(['elapsed_time', 'elapsed_time / GREATEST(executions, 1)'])
+    // 11g 에도 도는 ROWNUM — FETCH FIRST(12c+) 는 쓰지 않는다
+    expect(sent.filter((sql) => sql.includes('v$sqlarea')).every((sql) => sql.startsWith('SELECT * FROM (') && sql.endsWith('WHERE ROWNUM <= :n'))).toBe(true)
+    expect(sent.some((sql) => sql.includes('FETCH FIRST'))).toBe(false)
   })
 })
 
