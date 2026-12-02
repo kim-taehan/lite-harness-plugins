@@ -21,9 +21,11 @@ beforeAll(async () => {
 
 const DIR = '/work/a'
 
-function start(options: { settings?: Record<string, unknown>; microphoneError?: 'microphone-denied' | 'permission-missing'; workers?: FakeWorkers; check?: () => Promise<unknown>; text?: string } = {}) {
-  const workers = options.workers ?? fakeWorkers(options.text === undefined ? undefined : (samples) => (samples.some((sample) => sample !== 0) ? options.text! : ''))
+function start(options: { settings?: Record<string, unknown>; microphoneError?: 'microphone-denied' | 'permission-missing'; workers?: FakeWorkers | 'process'; check?: () => Promise<unknown>; text?: string; composeError?: string } = {}) {
+  const workers = options.workers === 'process' ? undefined : options.workers ?? fakeWorkers(options.text === undefined ? undefined : (samples) => (samples.some((sample) => sample !== 0) ? options.text! : ''))
   const composed: { text: string; send: boolean }[] = []
+  /** chat.compose 에 넘긴 값 그대로 */
+  const composeParams: unknown[] = []
   const notices: { title: string; level: string }[] = []
   const fake = createFakeHost({
     id: 'voice-input',
@@ -32,12 +34,17 @@ function start(options: { settings?: Record<string, unknown>; microphoneError?: 
     settings: options.settings ?? {},
     ...(options.microphoneError && { microphoneError: options.microphoneError }),
     calls: {
-      'chat.compose': (params) => void composed.push(params as { text: string; send: boolean }),
+      'chat.compose': (params) => {
+        composeParams.push(params)
+        if (options.composeError) throw Object.assign(new Error(options.composeError), { code: options.composeError })
+        const { text, send } = params as { text: string; send?: boolean }
+        composed.push({ text, send: send === true })
+      },
       'chat.current': () => ({ conversationId: 'c1', title: '대화' }),
       'panel.notify': (params) => void notices.push(params as { title: string; level: string }),
     },
   })
-  fake.mount(createVoiceService({ spawn: workers.spawn, check: options.check ?? (async () => ({ ok: true })) }))
+  fake.mount(createVoiceService({ ...(workers && { spawn: workers.spawn }), check: options.check ?? (async () => ({ ok: true })) }))
   const button = () => fake.composerButtons()[0]!
   const press = () => fake.pressComposerButton('mic', { directory: DIR })
   /** 누르고 마이크가 열려 듣기 시작할 때까지 */
@@ -45,7 +52,7 @@ function start(options: { settings?: Record<string, unknown>; microphoneError?: 
     await press()
     await expect.poll(() => button().active && fake.microphoneOpen()).toBe(true)
   }
-  return { fake, workers, composed, notices, button, press, listen }
+  return { fake, workers: workers!, composed, composeParams, notices, button, press, listen }
 }
 
 /** 0.1초 조각을 n 개 밀어 넣고 엔진이 따라오게 한 틈씩 쉰다 */
@@ -198,6 +205,43 @@ describe('실패', () => {
     await press()
     await expect.poll(() => notices).toEqual([{ title: expect.stringContaining('받아쓰지 못했습니다'), level: 'error' }])
     expect(button().active).toBe(false)
+    expect(fake.microphoneOpen()).toBe(false)
+  })
+
+  it('글은 지금 보는 대화에 — 보내기는 send, 넣기는 커서 자리 (chat.compose target current)', async () => {
+    const { fake, composeParams, listen, press } = start()
+    await listen()
+    await say(fake, voiced, 5)
+    await say(fake, quiet, 15)
+    await expect.poll(() => composeParams.length).toBe(1)
+    await say(fake, voiced, 5)
+    await press()
+    await expect.poll(() => composeParams.length).toBe(2)
+    expect(composeParams).toEqual([
+      { text: expect.any(String), target: 'current', send: true },
+      { text: expect.any(String), target: 'current', insert: 'cursor' },
+    ])
+  })
+
+  it('보는 대화가 없어 못 넣으면 그 까닭을 알린다', async () => {
+    const { fake, notices, listen, press } = start({ composeError: 'no-conversation', settings: { autoSend: '끄기' } })
+    await listen()
+    await say(fake, voiced, 5)
+    await press()
+    await expect.poll(() => notices).toEqual([{ title: expect.stringContaining('넣을 대화가 없습니다'), level: 'error' }])
+  })
+
+  it('엔진은 host.process.fork 로 worker.mjs 를 띄운다 — 뜨기 전 요청은 쥐었다 보내고, 죽으면 멈추고 알린다', async () => {
+    const { fake, notices, button, press } = start({ workers: 'process' })
+    await press()
+    await expect.poll(() => fake.processes().length).toBe(1)
+    const engine = fake.processes()[0]!
+    expect(engine.script).toBe('worker.mjs')
+    engine.send({ type: 'ready', loadMs: 1 })
+    await expect.poll(() => button().active && fake.microphoneOpen()).toBe(true)
+    await expect.poll(() => engine.posted.length).toBeGreaterThan(0)
+    engine.exit(1)
+    await expect.poll(() => notices).toEqual([{ title: expect.stringContaining('받아쓰지 못했습니다'), level: 'error' }])
     expect(fake.microphoneOpen()).toBe(false)
   })
 })

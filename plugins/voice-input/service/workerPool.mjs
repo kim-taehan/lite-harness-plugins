@@ -1,24 +1,33 @@
-import { Worker } from 'node:worker_threads'
-
-// 엔진 워커 하나의 수명 — 띄우기 · 뜰 때까지 기다리기 · 죽이기 · 쉬면 내리기. 어떤 요청이 도는지는 모른다(speech.mjs 가 안다).
-// desktop 의 src/services/speech/workerPool.ts 를 옮겼다. 다른 점: 앱은 utilityProcess(따로 뜬 프로세스)였고 여기는 worker_threads 다 —
-// 서비스는 프로세스를 띄울 길이 없고, 앱 메인 스레드는 멈추지 않는다(추론은 워커 스레드에서). 대신 네이티브 추론이 죽으면 앱도 같이 죽고,
-// terminate() 는 도는 네이티브 추론이 끝나야 듣는다(기한 초과 · 취소가 그만큼 늦는다).
+// 엔진 프로세스 하나의 수명 — 띄우기 · 뜰 때까지 기다리기 · 죽이기 · 쉬면 내리기. 어떤 요청이 도는지는 모른다(speech.mjs 가 안다).
+// desktop 의 src/services/speech/workerPool.ts 를 옮겼다. 엔진은 앱 밖 별도 프로세스(host.process.fork — Electron utilityProcess, desktop #2823)에서 돈다:
+// 네이티브 추론이 죽어도 앱은 그대로고, kill 은 도는 추론을 기다리지 않는다.
 
 /** 일이 없어 이만큼 쉬면 엔진을 내린다(엔진 메모리 0.7~1.0GB — 앱 실측) */
 export const IDLE_MS = 5 * 60_000
 
-/** worker_threads 로 엔진 워커를 띄우는 spawn — file: 워커 번들(worker.mjs) 절대 경로. root 는 workerData 로 넘긴다 */
-export function threadSpawn(file) {
-  return (root, on) => {
-    const worker = new Worker(file, { workerData: { root } })
-    worker.unref() // 앱이 끝나는 것을 막지 않는다
-    worker.on('message', (reply) => on.message(reply))
-    worker.on('error', (error) => on.message({ type: 'fatal', message: error instanceof Error ? error.message : String(error) }))
-    worker.on('exit', () => on.exit())
+/** host.process.fork 로 엔진 프로세스(worker.mjs — 플러그인 폴더 맨 위)를 띄우는 spawn. fork 는 비동기라 뜨기 전에 온 요청은 쥐었다가 보낸다.
+ *  못 띄우면(process-limit 등) fatal 로 알린다 — 풀이 내리고 다음 요청 때 다시 띄운다 */
+export function processSpawn(fork) {
+  return (_root, on) => {
+    let child
+    let killed = false
+    const queued = []
+    fork('worker.mjs').then(
+      (started) => {
+        if (killed) return started.kill()
+        child = started
+        child.onMessage((reply) => on.message(reply))
+        child.onExit(() => on.exit())
+        for (const request of queued.splice(0)) child.post(request)
+      },
+      (error) => on.message({ type: 'fatal', message: error?.code ?? (error instanceof Error ? error.message : String(error)) }),
+    )
     return {
-      post: (request) => worker.postMessage(request),
-      kill: () => void worker.terminate(),
+      post: (request) => (child ? child.post(request) : queued.push(request)),
+      kill: () => {
+        killed = true
+        child?.kill()
+      },
     }
   }
 }

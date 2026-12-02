@@ -26,6 +26,9 @@ export function countdownLeft(partial) {
   return Math.max(0, VOICE_CHAT_COUNTDOWN_MS - partial.silentMs)
 }
 
+/** 지금 대화에 넣지 · 보내지 못한 까닭 중 따로 알리는 것 (chat.compose target 'current') */
+const COMPOSE_FAILURES = ['no-conversation', 'read-only', 'not-ready']
+
 /** 대화 턴이 끝난 결과 → 멈출 사유(알림 키) */
 function turnStopReason(outcome) {
   return outcome === 'failed' ? 'turnFailed' : outcome === 'interrupted' ? 'turnInterrupted' : undefined
@@ -242,7 +245,10 @@ export class VoiceInput {
   }
 
   deliver(active, text, send) {
-    Promise.resolve(this.compose(text, send, active.directory)).catch((error) => this.notify({ tone: 'error', key: 'compose', code: error?.code }))
+    Promise.resolve(this.compose(text, send, active.directory)).catch((error) => {
+      const code = error?.code
+      this.notify(COMPOSE_FAILURES.includes(code) ? { tone: 'error', key: code } : { tone: 'error', key: 'compose', code })
+    })
   }
 
   done(active, notice) {

@@ -1,12 +1,12 @@
-import path from 'node:path'
 import { checkSpeechAssets } from './assets.mjs'
 import { NOTICE, TITLE } from './messages.mjs'
 import { Speech } from './speech.mjs'
 import { VoiceInput } from './voice.mjs'
-import { threadSpawn } from './workerPool.mjs'
+import { processSpawn } from './workerPool.mjs'
 
-// 음성 입력 서비스 — 입력창 버튼(host.composer)을 올리고, 누르면 마이크(host.microphone)를 열어 받아쓰고, 글을 입력창에 넣거나 보낸다(chat.compose).
-// 받아쓰기 엔진은 워커 스레드(worker.mjs)에서 돈다 — 서비스는 앱 메인 프로세스 안이라 추론을 여기서 돌리면 앱이 멈춘다.
+// 음성 입력 서비스 — 입력창 버튼(host.composer)을 올리고, 누르면 마이크(host.microphone)를 열어 받아쓰고, 글을 지금 보는 대화에 넣거나 보낸다
+// (chat.compose 의 target 'current' — 마이크가 열린 동안과 닫힌 뒤 30초만 된다, desktop #2820).
+// 받아쓰기 엔진은 앱 밖 별도 프로세스(worker.mjs, host.process.fork — desktop #2823)에서 돈다 — 서비스는 앱 메인 프로세스 안이라 추론을 여기서 돌리면 앱이 멈춘다.
 // 엔진 · 모델(약 263MB)은 플러그인 폴더(host.dir)에 실려 있다(build.mjs).
 
 const BUTTON = 'mic'
@@ -42,12 +42,12 @@ export function createVoiceService(deps = {}) {
       constructor(ctx) {
         super(ctx)
         const log = ctx.logger('voice-input')
-        if (!host.composer || !host.microphone) {
-          log.warn('이 앱에는 입력창 버튼 · 마이크 자리가 없습니다 — 앱을 업데이트해야 씁니다')
+        if (!host.composer || !host.microphone || !host.process) {
+          log.warn('이 앱에는 입력창 버튼 · 마이크 · 별도 프로세스 자리가 없습니다 — 앱을 업데이트해야 씁니다')
           return
         }
         const speech = new Speech({
-          spawn: deps.spawn ?? threadSpawn(path.join(host.dir, 'worker.mjs')),
+          spawn: deps.spawn ?? processSpawn((script) => host.process.fork(script)),
           root: host.dir,
           check: deps.check ?? checkSpeechAssets,
         })
@@ -55,7 +55,8 @@ export function createVoiceService(deps = {}) {
         const voice = new VoiceInput({
           speech,
           microphone: host.microphone,
-          compose: (text, send, directory) => host.call('chat.compose', { text, send }, { directory }),
+          // 보내기는 그 글만 보내고(입력창의 글 · 첨부는 그대로), 넣기는 커서 자리에 끼운다
+          compose: (text, send, directory) => host.call('chat.compose', { text, target: 'current', ...(send ? { send: true } : { insert: 'cursor' }) }, { directory }),
           notify: (notice) => {
             host.call('panel.notify', { title: noticeText(notice), level: notice.tone === 'error' ? 'error' : 'info' }).catch((error) => log.warn('알림을 못 냈습니다', error?.code))
           },

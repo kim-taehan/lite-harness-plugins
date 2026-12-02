@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { checkSpeechAssets, runtimePackage } from '../service/assets.mjs'
 import { Speech } from '../service/speech.mjs'
-import { IDLE_MS, threadSpawn } from '../service/workerPool.mjs'
+import { IDLE_MS, processSpawn } from '../service/workerPool.mjs'
 import { fakeWorkers, quiet, voiced, type FakeWorkers } from './fakes'
 
 const ok = async () => ({ ok: true })
@@ -145,23 +145,62 @@ describe('실시간 받아쓰기 (Speech)', () => {
   })
 })
 
-describe('워커 스레드 (threadSpawn)', () => {
-  it('worker_threads 로 띄워 root 를 넘기고 주고받는다 — 죽이면 exit', async () => {
-    const dir = tempDir('voice-input-worker-')
-    const file = path.join(dir, 'worker.mjs')
-    writeFileSync(
-      file,
-      "import { parentPort, workerData } from 'node:worker_threads'\nparentPort.postMessage({ type: 'ready', root: workerData.root })\nparentPort.on('message', (m) => parentPort.postMessage({ type: 'echo', id: m.id, n: m.samples.length }))\n",
-    )
-    const messages: { type: string }[] = []
+describe('엔진 프로세스 (processSpawn)', () => {
+  /** host.process.fork 흉내 — 돌려줄 때를 시험이 정한다 */
+  function stubFork() {
+    const posted: unknown[] = []
+    const handlers: { message?: (m: unknown) => void; exit?: (code: number) => void } = {}
+    let killed = 0
+    let resolve!: (child: unknown) => void
+    let reject!: (error: unknown) => void
+    const forked: string[] = []
+    const fork = (script: string) => {
+      forked.push(script)
+      return new Promise((ok, no) => ((resolve = ok), (reject = no)))
+    }
+    const child = { post: (m: unknown) => void posted.push(m), onMessage: (h: (m: unknown) => void) => void (handlers.message = h), onExit: (h: (code: number) => void) => void (handlers.exit = h), kill: () => void killed++ }
+    return { fork, forked, posted, handlers, child, killed: () => killed, resolve: () => resolve(child), reject: (code: string) => reject(Object.assign(new Error(code), { code })) }
+  }
+  const on = () => {
+    const messages: unknown[] = []
     let exited = false
-    const handle = threadSpawn(file)('/the/plugin', { message: (reply: { type: string }) => void messages.push(reply), exit: () => void (exited = true) })
-    await vi.waitFor(() => expect(messages[0]).toEqual({ type: 'ready', root: '/the/plugin' }))
-    handle.post({ type: 'stream-feed', id: 7, samples: quiet() })
-    await vi.waitFor(() => expect(messages[1]).toEqual({ type: 'echo', id: 7, n: 1600 }))
-    handle.kill()
-    await vi.waitFor(() => expect(exited).toBe(true))
+    return { messages, exited: () => exited, events: { message: (m: unknown) => void messages.push(m), exit: () => void (exited = true) } }
+  }
+
+  it('worker.mjs 를 띄우고, 뜨기 전 요청은 쥐었다가 보낸다 — 메시지 · 끝남을 넘긴다', async () => {
+    const stub = stubFork()
+    const seen = on()
+    const handle = processSpawn(stub.fork)('/the/plugin', seen.events)
+    expect(stub.forked).toEqual(['worker.mjs'])
+    handle.post({ type: 'stream-feed', id: 1 })
+    stub.resolve()
     await settle()
+    expect(stub.posted).toEqual([{ type: 'stream-feed', id: 1 }])
+    handle.post({ type: 'stream-feed', id: 2 })
+    expect(stub.posted).toHaveLength(2)
+    stub.handlers.message!({ type: 'ready' })
+    stub.handlers.exit!(1)
+    expect(seen.messages).toEqual([{ type: 'ready' }])
+    expect(seen.exited()).toBe(true)
+  })
+
+  it('뜨기 전에 죽이면 뜨자마자 끈다', async () => {
+    const stub = stubFork()
+    const handle = processSpawn(stub.fork)('/the/plugin', on().events)
+    handle.kill()
+    stub.resolve()
+    await settle()
+    expect(stub.killed()).toBe(1)
+    expect(stub.posted).toEqual([])
+  })
+
+  it('못 띄우면 fatal 로 알린다', async () => {
+    const stub = stubFork()
+    const seen = on()
+    processSpawn(stub.fork)('/the/plugin', seen.events)
+    stub.reject('process-limit')
+    await settle()
+    expect(seen.messages).toEqual([{ type: 'fatal', message: 'process-limit' }])
   })
 })
 

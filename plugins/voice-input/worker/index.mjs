@@ -1,15 +1,15 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { parentPort, workerData } from 'node:worker_threads'
 import { SAMPLE_RATE } from '../engine/audio.mjs'
 import { speechEngine } from '../engine/stream.mjs'
 
-// 받아쓰기 엔진 스레드 — 서비스가 worker_threads 로 띄운다(build.mjs 가 worker.mjs 한 파일로 묶는다). 추론은 동기라 서비스(앱 메인) 스레드에서 돌리면 앱이 멈춘다.
-// workerData.root = 플러그인 설치 폴더(host.dir). sherpa-onnx-node 는 번들에 넣지 않고 그 폴더의 node_modules 에 실려 있어 createRequire 로 읽는다(N-API prebuilt).
+// 받아쓰기 엔진 프로세스 — 서비스가 host.process.fork 로 띄운다(Electron utilityProcess, build.mjs 가 worker.mjs 한 파일로 묶어 설치 폴더 맨 위에 둔다).
+// 추론은 동기라 서비스(앱 메인 프로세스)에서 돌리면 앱이 멈춘다. 주고받기는 process.parentPort, 설치 폴더(host.dir)는 이 파일이 있는 폴더다. sherpa-onnx-node 는 번들에 넣지 않고 그 폴더의 node_modules 에 실려 있어 createRequire 로 읽는다(N-API prebuilt).
 // 구성은 앱 electron/speechWorker.ts 와 같다: SenseVoice(ITN — 숫자를 아라비아 숫자로) + Silero VAD(문턱 0.5 · 무음 0.5초 · 말 0.25초 · 조각 최대 30초 · 창 512), CPU 스레드 2.
 // 메시지마다 하는 일은 engine/stream.mjs speechEngine 에 있다 — 여기는 sherpa 를 읽어 끼울 뿐이다.
 
 const THREADS = 2
+const port = process.parentPort
 
 function boot(root) {
   const sherpa = createRequire(path.join(root, 'package.json'))('sherpa-onnx-node')
@@ -56,13 +56,13 @@ function boot(root) {
 
 try {
   const started = performance.now()
-  const engine = boot(workerData.root)
-  parentPort.on('message', (request) => {
-    const reply = engine(request)
-    if (reply) parentPort.postMessage(reply)
+  const engine = boot(import.meta.dirname)
+  port.on('message', ({ data }) => {
+    const reply = engine(data)
+    if (reply) port.postMessage(reply)
   })
-  parentPort.postMessage({ type: 'ready', loadMs: Math.round(performance.now() - started) })
+  port.postMessage({ type: 'ready', loadMs: Math.round(performance.now() - started) })
 } catch (error) {
-  // 서비스가 fatal 을 받으면 이 스레드를 끝낸다
-  parentPort.postMessage({ type: 'fatal', message: error instanceof Error ? error.message : String(error) })
+  // 서비스가 fatal 을 받으면 이 프로세스를 끈다
+  port.postMessage({ type: 'fatal', message: error instanceof Error ? error.message : String(error) })
 }
