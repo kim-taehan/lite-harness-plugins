@@ -1,10 +1,10 @@
-// 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/extensions/serviceApi.ts · serviceHostCore.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
+// 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/plugins/serviceApi.ts · serviceHostCore.ts · composerButton.ts · compose.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
 // 앱 없이 서비스 번들을 시험하는 가짜 host — 사용법은 docs/plugin-sdk/README.md. Node 도 cordis 도 쓰지 않는다.
 
-// --- shared/extensions/channel.ts
-// shared/extensions/ 의 조각 — 확장 ↔ 앱 통로 — 호출 · 알림 · 패널 이벤트. 쓰는 쪽은 이 조각 파일에서 바로 가져온다
+// --- shared/plugins/channel.ts
+// shared/plugins/ 의 조각 — 확장 ↔ 앱 통로 — 호출 · 알림 · 패널 이벤트. 쓰는 쪽은 이 조각 파일에서 바로 가져온다
 // --- 확장 ↔ 앱 통로 (이슈 #536) ---
-// 패널 → parent.postMessage({ litecode: 1, id, method, params }) → 화면의 확장 탭 → IPC extensions:call → 패널이 부를 수 있는 메서드(PANEL_CALL_METHODS)만 ctx.extensions 가 권한 검사 후 처리.
+// 패널 → parent.postMessage({ litecode: 1, id, method, params }) → 화면의 확장 탭 → IPC extensions:call → 패널이 부를 수 있는 메서드(PANEL_CALL_METHODS)만 ctx.plugins 가 권한 검사 후 처리.
 // 확장 id 는 메시지 내용이 아니라 어느 iframe 에서 왔나로 화면이 정한다. 앱 기능(파일 · 대화 · 네트워크 …)은 패널이 직접 부르지 않고 서비스의 host.call 로 부른다 (#1642)
 /** 패널이 부를 수 있는 통로 메서드 (#1642) — 서비스 부르기와 UI 전용 표면뿐이다. 나머지 호출 표 메서드(storage · project · chat · network …)는 서비스의 host.call 만 부른다.
  *  이 밖의 이름은 호출 표에 있어도 패널에는 method-unknown */
@@ -18,6 +18,8 @@ const EXTENSION_NOTICE_LEVELS = ['info', 'success', 'warning', 'error'];
 const PANEL_EVENT_PERMISSIONS = {
     /** 이 프로젝트의 대화에서 AI 턴이 끝났다 — { conversationId, outcome } */
     'chat.turnEnded': 'chat',
+    /** 이 프로젝트 입력창의 보낼 수 있는 상태나 보는 대화가 바뀌었다 — ComposerState (0.2초 묶음, 글 내용은 없다, #2822) */
+    'chat.composerChanged': 'chat',
     /** AI 가 이 프로젝트의 파일을 쓰거나 고쳤다 — { paths, truncated? } (0.5초 묶음) */
     'project.filesChanged': 'project',
     /** 사용량 장부가 늘었다 — {} (숫자는 usage.summary) */
@@ -35,69 +37,38 @@ function isServicePanelEventName(value) {
 function isAppPanelEvent(event) {
     return isPanelEventName(event.event);
 }
-/** 통로 메서드의 성공 결과를 화면 동작으로 — 화면이 해야 하는 메서드가 아니거나 모양이 틀리면 undefined */
-function uiActionOf(method, result) {
-    if (method === 'chat.current')
-        return { kind: 'current-conversation' };
-    if (method === 'project.openTabs')
-        return { kind: 'open-tabs' };
-    if (method === 'panel.open')
-        return { kind: 'open-panel' };
-    if (typeof result !== 'object' || result === null)
-        return undefined;
-    if (method === 'panel.fullscreen') {
-        const on = Reflect.get(result, 'on');
-        return typeof on === 'boolean' ? { kind: 'panel-fullscreen', on } : undefined;
-    }
-    if (method === 'settings.open') {
-        const view = Reflect.get(result, 'view');
-        const projectName = Reflect.get(result, 'projectName');
-        if (!isSettingsView(view) || (projectName !== undefined && typeof projectName !== 'string'))
-            return undefined;
-        return { kind: 'open-settings', view, ...(projectName !== undefined && { projectName }) };
-    }
-    if (method === 'chat.compose') {
-        const text = Reflect.get(result, 'text');
-        return typeof text === 'string' ? { kind: 'compose', text, send: Reflect.get(result, 'send') === true } : undefined;
-    }
-    if (method === 'chat.open') {
-        const conversationId = Reflect.get(result, 'conversationId');
-        return typeof conversationId === 'string' ? { kind: 'open-conversation', conversationId } : undefined;
-    }
-    if (method === 'project.openFile') {
-        const path = Reflect.get(result, 'path');
-        const line = Reflect.get(result, 'line');
-        if (typeof path !== 'string' || (line !== undefined && typeof line !== 'number'))
-            return undefined;
-        return { kind: 'open-file', path, ...(line !== undefined && { line }) };
-    }
-    return undefined;
+/** chat.compose 의 target 'current' 를 화면이 못 한 까닭 (#2820) — 창이 { error } 로 답하고 서비스는 이 코드를 받는다 */
+const COMPOSE_CURRENT_FAILURES = ['no-conversation', 'read-only', 'not-ready'];
+function isComposeCurrentFailure(value) {
+    return COMPOSE_CURRENT_FAILURES.some((failure) => failure === value);
 }
 
-// --- shared/extensions/limits.ts
+// --- shared/plugins/limits.ts
 // 확장 zip 검사의 상한 (이슈 #478) — 값은 여기 한 곳에만 둔다. 검사 함수는 시험용으로 다른 값을 받을 수 있다.
 const MB = 1024 * 1024;
-/** 근거: 확장은 JS·스킬 마크다운·작은 자산이라 보통 수 MB — 넉넉히 두되, 풀었을 때 디스크를 수 GB 채우는 zip bomb·수만 개 항목은 막는다 */
+/** 근거: 확장은 JS·스킬 마크다운·작은 자산이라 보통 수 MB — 넉넉히 두되, 풀었을 때 디스크를 수 GB 채우는 zip bomb·수만 개 항목은 막는다.
+ *  zipBytes · totalBytes · fileBytes 는 음성 입력을 플러그인으로 옮기며 올렸다(#2809, 사용자 결정 2026-12-02 — 옛 값 100MB · 200MB · 50MB):
+ *  받아쓰기 모델 파일 하나가 228MB 이고 엔진까지 합치면 263MB 다. 플러그인은 서명된 저장소에서 받으므로 한도를 올려도 위험이 크게 늘지 않는다 */
 const EXTENSION_LIMITS = {
     /** skills.writeFile 로 덧씌우는 .md 파일 하나 (2026-11-03) — 사내 표준 같은 문서. 모델이 읽는 글이라 크게 두지 않는다 */
     skillFileBytes: 512 * 1024,
     /** project.writeFile 로 쓰는 파일 하나 (#1714; 처음엔 .md 512KB, #1232). 근거: 스크린샷이 든 결과서 PDF · HTML 이 몇 MB 이고, 앱의 HTML 미리보기 한도(20MB)와 같다. base64 는 풀린 바이트로 센다 */
     projectWriteBytes: 20 * MB,
-    /** zip 파일 자체 크기 — 이보다 크면 목록도 읽지 않는다 */
-    zipBytes: 100 * MB,
+    /** zip 파일 자체 크기 — 이보다 크면 목록도 읽지 않는다. 배포 서버에서 받는 zip 도 이 상한을 넘지 못한다(pluginRepo/serverSource.ts) */
+    zipBytes: 400 * MB,
     /** 항목 수 (폴더 항목 포함) — 목록을 읽기 전에 zip 끝 레코드의 수로 본다 */
     entries: 2000,
     /** 선언된 해제 크기의 합 */
-    totalBytes: 200 * MB,
-    /** 항목 하나의 선언된 해제 크기 */
-    fileBytes: 50 * MB,
+    totalBytes: 600 * MB,
+    /** 항목 하나의 선언된 해제 크기 — 모델 파일(228MB)이 들어가는 크기 */
+    fileBytes: 300 * MB,
     /** extension.json — 메모리로 읽는 유일한 항목이라 따로 작게 */
     manifestBytes: 64 * 1024,
     /** manifest 의 name·description 글자 수 — 카드 제목·설명 한 줄 */
     nameLength: 80,
     descriptionLength: 300,
     /** manifest 의 details(선택, 이슈 #519) — 카드를 펼친 상세에 여러 줄로 보이는 긴 설명. 근거: 게임 규칙·조작법 같은 몇 문단이면 충분하고,
-     *  목록(ExtensionSummary)에 실려 확장마다 IPC 로 오가므로 manifestBytes(64KB) 보다 훨씬 작게 둔다 */
+     *  목록(PluginSummary)에 실려 확장마다 IPC 로 오가므로 manifestBytes(64KB) 보다 훨씬 작게 둔다 */
     detailsLength: 2000,
     /** HTML 한 장을 읽어 화면에 보내는 크기 (이슈 #511, readEntry) — 진입 HTML 과 pages 의 장마다 같은 값이다. 근거: HTML 한 장(인라인 스크립트·스타일)은 보통 수백 KB 다 — 이 글은 IPC 로 한 번,
      *  iframe srcdoc 에 base64(약 1.33배)로 한 번 더 실리므로 파일 미리보기의 HTML 상한(1MB)의 두 배에서 멈춘다 */
@@ -107,7 +78,7 @@ const EXTENSION_LIMITS = {
      *  8장이면 화면이 많은 도구도 담고, 한 플러그인이 설치 폴더 전체를 화면 목록으로 쓰지는 못한다. 값을 바꾸면 docs/plugin-sdk/README.md 의 '패널 화면 여러 장' 숫자도 같이(오류 문구는 이 값을 끼워 넣는다) */
     pages: 8,
     /** 진입 HTML(과 pages 의 장)이 상대 경로로 적은 같은 zip 의 스크립트 · 스타일시트 · 이미지 (#1339) — 수 · 하나 · 합. 근거: HTML 미리보기의 같은 폴더 자산과 같은 값
-     *  (64개 · 하나 4MB · 합 32MB). 설치 검사의 fileBytes(50MB)보다 작게 둔 것은 이 글이 IPC 로 한 번, iframe srcdoc 에 base64 로 한 번 더 실리기 때문이다.
+     *  (64개 · 하나 4MB · 합 32MB). 설치 검사의 fileBytes(300MB)보다 작게 둔 것은 이 글이 IPC 로 한 번, iframe srcdoc 에 base64 로 한 번 더 실리기 때문이다.
      *  넘는 자산은 패널 전체를 실패시키지 않고 빼기만 한다 */
     panelAssets: 64,
     panelAssetBytes: 4 * MB,
@@ -140,7 +111,7 @@ const EXTENSION_LIMITS = {
     fetchRedirects: 5,
     /** project.readFile. 근거: 설정 파일(sonar-project.properties 등)을 읽는 용도라 수 KB — 소스 파일 하나도 대부분 들어가는 256KB */
     projectFileBytes: 256 * 1024,
-    /** project.exportFile 로 프로젝트 밖에 저장하는 원본 한 파일 (#1711). 근거: 결과서·가이드 PDF(이미지 포함 수 MB~수십 MB)가 목적이라 zip 상한(zipBytes)과 같은 100MB — 복사는 메모리에 올리지 않지만, 프로젝트 안 큰 산출물을 통째로 밖에 내보내는 길은 아니다 */
+    /** project.exportFile 로 프로젝트 밖에 저장하는 원본 한 파일 (#1711). 근거: 결과서·가이드 PDF(이미지 포함 수 MB~수십 MB)가 목적이라 100MB(처음엔 zip 상한과 같았다) — 복사는 메모리에 올리지 않지만, 프로젝트 안 큰 산출물을 통째로 밖에 내보내는 길은 아니다 */
     exportFileBytes: 100 * MB,
     /** project.exportFile 저장 창 — 한 플러그인이 exportWindowMs 안에 띄울 수 있는 횟수 (넘으면 export-limit). 근거: 사용자가 직접 확인해야 쓰이지만 창이 연달아 뜨면 방해다 — 결과서 몇 개를 이어 저장해도 1분에 6번(10초에 한 번 꼴)이면 넉넉하고, 반복문 폭주는 막힌다 */
     exportsPerWindow: 6,
@@ -167,12 +138,16 @@ const EXTENSION_LIMITS = {
     /** 플러그인 하나가 noticeWindowMs 안에 낼 수 있는 알림 수 — 넘으면 notify-limit. 근거: "분석 끝" 같은 소식은 몇 분에 한 번이고, 되풀이해 화면을 덮지 못하게 */
     noticesPerWindow: 5,
     noticeWindowMs: 60_000,
+    /** host.composer.register (#2809) — 입력창 버튼의 아이콘(.svg) 파일 하나 · 툴팁 글자 수. 근거: 아이콘 SVG 는 보통 1~2KB 이고 화면에 data URL(base64)로 실리므로
+     *  manifest 와 같은 64KB 에서 멈춘다. 툴팁은 한 줄이라 manifest 의 name 과 같은 길이 */
+    composerIconBytes: 64 * 1024,
+    composerTitleLength: 80,
     /** panel.open — 한 플러그인이 이 시간 안에 패널을 열 수 있는 것은 한 번(넘으면 panel-open-limit). 근거: 답이 연달아 와도 사용자가 보던 탭이 계속 바뀌지 않게, 몇 초면 한 번 본 탭을 읽을 만하다 */
     panelOpenWindowMs: 10_000,
 };
 
-// --- shared/extensions/serviceApi.ts
-// shared/extensions/ 의 조각 — 설치형 서비스의 호스트 API 허용 목록 (#1614, 설계 5·6장). 설치 검사 · 호스트 · 계약 테스트가 모두 이 파일 하나를 본다.
+// --- shared/plugins/serviceApi.ts
+// shared/plugins/ 의 조각 — 설치형 서비스의 호스트 API 허용 목록 (#1614, 설계 5·6장). 설치 검사 · 호스트 · 계약 테스트가 모두 이 파일 하나를 본다.
 // 같은 프로세스에서 앱과 같은 권한으로 도는 코드라 이 목록은 실수를 막는 가드레일이지 보안 경계가 아니다(보안은 출처 확인 · 기본 꺼짐 · 동의 · 해시)
 /** 이 앱이 아는 호스트 API 버전 — manifest `service.api` 는 1 이상 이 값 이하의 정수. 큰 값이면 설치를 거절한다(service-incompatible).
  *  2: host.db(문서 저장소, db.* 호출) 가 더해졌다 — 옛 앱(api 1)의 host 에는 db 가 없다 */
@@ -187,8 +162,18 @@ const SERVICE_INJECT_ALLOWLIST = ['projects', 'usage'];
 const SERVICE_EVENTS = {
     /** 앱의 chat/turn-ended — 대화가 있으면 그 작업 폴더(패널 소식과 같은 방식) */
     'chat.turnEnded': { project: 'conversation', source: 'chat/turn-ended', data: "{ directory?: string; conversationId: string; outcome: 'done' | 'interrupted' | 'failed' }" },
-    /** 쓰기·고치기 도구의 끝을 0.5초 묶음으로 — 등록 경로(projectsAt, worktree 포함) */
-    'project.filesChanged': { project: 'registered-path', source: 'llm/tool-done (쓰기·고치기)', data: '{ directory?: string; paths: string[]; truncated?: boolean }' },
+    /** 쓰기·고치기 도구의 끝과 폴더 감시(#2061 — 셸 · 편집기 · git · 다른 플러그인)를 0.5초 묶음으로 — 등록 경로(projectsAt) */
+    'project.filesChanged': {
+        project: 'registered-path',
+        source: 'llm/tool-done (쓰기·고치기) + 폴더 감시',
+        data: '{ directory?: string; /** 프로젝트 기준 상대 경로(정렬, 최대 200개) — 지워진 파일 · 폴더일 수도 있다(읽기 전에 ENOENT 를 처리한다) */ paths: string[]; /** 상한을 넘었거나 OS 가 바뀜을 놓쳤다 — 필요하면 다시 읽는다 */ truncated?: boolean }',
+    },
+    /** 입력창의 보낼 수 있는 상태 · 보는 대화가 바뀜 (#2822) — 화면이 그 대화의 프로젝트 폴더로 알리고 메인이 폴더마다 0.2초에 한 번까지 묶는다. 글 내용은 싣지 않는다(있다·없다만) */
+    'chat.composerChanged': {
+        project: 'conversation',
+        source: '입력창(화면)',
+        data: "{ directory?: string; /** 그 프로젝트에서 지금 보는 대화 — 없으면(다른 프로젝트로 옮김 · 대화를 닫음 · 앱 창이 닫히거나 새로 고침) null */ conversationId: string | null; /** 입력창에 글이 있다 — 글 내용은 주지 않는다. 인용(quote)은 세지 않는다 */ hasText: boolean; /** 첨부가 있다 — 인용(quote)은 세지 않는다 */ hasAttachments: boolean; /** 도는 턴 · 대기열이 있다 */ busy: boolean; /** 보낼 수 없는 까닭(attention · no-model · read-only 순으로 하나) — 보낼 수 있으면 없다 */ blocked?: 'no-model' | 'read-only' | 'attention' }",
+    },
     /** 앱의 usage/changed — 인자가 없어 프로젝트를 모른다 */
     'usage.changed': { project: 'app', source: 'usage/changed', data: '{}' },
 };
@@ -204,8 +189,11 @@ function isAppOnlyServiceEvent(event) {
     return SERVICE_EVENTS[event].project === 'app';
 }
 /** 서비스가 host.call 로 부를 수 있는 통로 메서드 — 앱의 호출 표(CALL_TABLE)와 같은 이름이고, 권한 검사도 그 표가 한다(manifest permissions).
+ *  chat.composerState → ComposerState(composerState.ts — 그 프로젝트 입력창의 보낼 수 있는 상태, 글 내용 없이) 는 chat 권한, 화면이 답한다(#2822). 서비스 전용 — 패널은 부르지 못한다.
  *  llm.ask { prompt } → { text } 는 앱의 기본 모델에 한 번 묻는다(llm 권한 필요, 위 LLM_ASK_* 제한 — 횟수·동시 수 넘으면 llm-limit).
  *  project.exportFile { path, name? } → { saved, name? } 는 프로젝트 안 파일 하나를 사용자가 저장 창에서 고른 곳에 복사한다(project 권한, 고른 경로는 돌려주지 않는다). 서비스 전용 — 패널은 부르지 못한다.
+ *  sso.reauth → true 는 앱 알림의 [다시 연결]과 같이 브라우저로 SSO 다시 연결 화면을 연다(identity 권한 — 사용자가 그 플러그인을 누른 직후에만(입력창 버튼 action 중 · 패널에서 누른 service.call 뒤 30초), 아니면 not-allowed · 계정이 없으면 sso-not-logged-in),
+ *  sso.status → { loggedIn, reauthNeeded } 로 끝났는지 다시 묻는다(#2830). 토큰·로그인 키는 싣지 않는다.
  *  db.get · set · delete · list · query · batch · usage 는 플러그인 하나의 문서 저장소(host.db, 권한 없이 — storage 와 같은 급, 아래 SERVICE_DB_LIMITS 한도). 서비스 전용이라 패널은 부르지 못한다(PANEL_CALL_METHODS 에 없다).
  *  빠진 것: secrets.get(서비스는 비밀을 읽지 않는다 — 비밀은 ${secret:}→mcp.env 로만 자식 프로세스에 전달된다, 쓰기·지우기 secrets.set · secrets.delete 는 된다), 그리고 서비스에 뜻이 없는 panel.args(파일 메뉴로 그 탭에 넘어온 값을 패널이 읽는 것) · panel.navigate(패널이 화면을 옮기는 것, #1778) · events.subscribe(서비스는 ctx.on) · service.call · service.list(자기 자신).
  *  화면이 해야 끝나는 것(SERVICE_UI_METHODS — panel.fullscreen · panel.open · settings.open 포함)도 허용한다 — 메인이 그 프로젝트 폴더의 창에 화면 동작을 보내고 답을 받는다. 보이는 그 플러그인 탭이 없으면 no-window. project.pickPath 는 부모 없는 고르기 창을 띄운다.
@@ -219,6 +207,8 @@ const SERVICE_CALL_METHODS = [
     'network.fetch',
     'network.connection',
     'network.setConnection',
+    'sso.reauth',
+    'sso.status',
     'project.info',
     'project.readFile',
     'project.openFile',
@@ -237,6 +227,7 @@ const SERVICE_CALL_METHODS = [
     'chat.compose',
     'chat.open',
     'chat.current',
+    'chat.composerState',
     'chat.exists',
     'chat.titles',
     'mcp.call',
@@ -255,12 +246,14 @@ const SERVICE_CALL_METHODS = [
     'db.batch',
     'db.usage',
 ];
-/** 호출이 통과하면 그 프로젝트의 창이 해야 끝나는 것 — 메인이 화면 동작(ExtensionUiAction)을 보내고 창의 답을 기다린다. 답이 없으면(창이 없다) no-window.
- *  new 대화 · 대화 열기 · 파일 열기는 null, chat.current · project.openTabs 는 화면이 준 값을 돌려준다 */
-const SERVICE_UI_METHODS = ['chat.compose', 'chat.open', 'project.openFile', 'chat.current', 'project.openTabs', 'panel.fullscreen', 'panel.open', 'settings.open'];
+/** 호출이 통과하면 그 프로젝트의 창이 해야 끝나는 것 — 메인이 화면 동작(PluginUiAction)을 보내고 창의 답을 기다린다. 답이 없으면(창이 없다) no-window.
+ *  new 대화 · 대화 열기 · 파일 열기는 null, chat.current · chat.composerState · project.openTabs 는 화면이 준 값을 돌려준다 */
+const SERVICE_UI_METHODS = ['chat.compose', 'chat.open', 'project.openFile', 'chat.current', 'chat.composerState', 'project.openTabs', 'panel.fullscreen', 'panel.open', 'settings.open'];
 function isServiceCallMethod(value) {
     return typeof value === 'string' && SERVICE_CALL_METHODS.some((method) => method === value);
 }
+/** sso.reauth (#2830) — 패널에서 사용자가 누른 service.call 뒤 이만큼 다시 연결을 허용한다. 근거: 누른 뒤 서비스가 상태를 묻고 브라우저를 여는 데 넉넉한 시간(입력창 마이크 마무리 몫과 같은 30초) */
+const SSO_REAUTH_PRESS_MS = 30_000;
 /** 근거: 진행 상황 · 상태 요약 같은 작은 값이 목적이다. 큰 자료는 service.call 로 당겨 가게 */
 const PANEL_PUSH_MAX_BYTES = 64 * 1024;
 /** 근거: 화면 갱신이 1초에 몇 번이면 충분하다 — 넘으면 말없이 버린다(마지막 값이 필요하면 서비스가 모아 보낸다) */
@@ -304,10 +297,10 @@ const SERVICE_DB_LIMITS = {
     inValues: 100,
 };
 
-// --- shared/extensions/docQuery.ts
+// --- shared/plugins/docQuery.ts
 // host.db 의 이름 · 조건 검사와 조건 계산 (참조 평가기) — Node 도 SQLite 도 모른다.
-// 가짜 host(메모리)가 이 함수로 조건을 계산하고, 진짜 저장소(src/lib/docStore)는 같은 조건을 SQL 로 번역한다. 둘이 어긋나지 않게
-// 같은 사례 표를 양쪽에 돌려 확인한다(tests/unit/lib/docStore/sqliteDocStore.test.ts). 그래서 여기의 규칙이 "정답"이다:
+// 가짜 host(메모리)가 이 함수로 조건을 계산하고, 진짜 저장소(src/services/plugins/docStore)는 같은 조건을 SQL 로 번역한다. 둘이 어긋나지 않게
+// 같은 사례 표를 양쪽에 돌려 확인한다(tests/unit/services/plugins/docStore/sqliteDocStore.test.ts). 그래서 여기의 규칙이 "정답"이다:
 //  · 필드가 없거나 null · 객체 · 배열이면 어떤 조건에도 맞지 않는다(`!=` 도). 값의 종류(글 · 숫자 · 참거짓)가 조건 값과 다르면 맞지 않는다.
 //  · 글은 코드 포인트 순(SQLite 의 BINARY 비교와 같다)으로, 숫자는 크기로 비교한다. 참거짓은 `=` `!=` `in` 만 쓴다.
 //  · 정렬: 값이 없는 문서(없음 · null · 객체 · 배열) → 숫자·참거짓(거짓 < 참) → 글 순이고, 같으면 id 순. 내림차순은 통째로 뒤집는다.
@@ -521,7 +514,7 @@ function parseDocQuery(params, limits, filters) {
     return { ok: true, value: { where: conditions, ...(order.value && { orderBy: order.value }), limit, ...(after && { after }) } };
 }
 
-// --- shared/extensions/docStore.ts
+// --- shared/plugins/docStore.ts
 /** set 이 한도에 걸리는가 — 컬렉션은 문서가 있을 때만 있으므로 빈 컬렉션에 처음 쓰면 컬렉션이 늘어난다. 총 용량은 늘어나는 쓰기만 막는다(줄이는 쓰기는 가득 차도 된다) */
 function setFailure(limits, facts, newBytes) {
     if (newBytes > limits.docBytes)
@@ -539,7 +532,7 @@ function setFailure(limits, facts, newBytes) {
 }
 const utf8Bytes = (text) => new TextEncoder().encode(text).length;
 
-// --- shared/extensions/docMemory.ts
+// --- shared/plugins/docMemory.ts
 const keyOf = (scope, collection, id) => JSON.stringify([scope, collection, id]);
 class MemoryDocStore {
     limits;
@@ -607,8 +600,8 @@ function parse(json) {
     return isJsonObject(value) ? value : {};
 }
 
-// --- shared/extensions/docCall.ts
-// db.* 호출의 인자 검사와 실행 — 진짜 앱의 처리기(src/services/extensions/calls/db.ts)와 가짜 host 가 같이 쓴다. 그래서 인자 규칙 · 결과 모양 · 오류 코드가 갈라지지 않는다.
+// --- shared/plugins/docCall.ts
+// db.* 호출의 인자 검사와 실행 — 진짜 앱의 처리기(src/services/plugins/calls/db.ts)와 가짜 host 가 같이 쓴다. 그래서 인자 규칙 · 결과 모양 · 오류 코드가 갈라지지 않는다.
 // 이름 공간(scope)과 켜짐(not-on · no-project)은 부르는 쪽이 정한다 — 여기는 저장소와 scope 를 받아 처리만 한다
 const DB_CALL_METHODS = ['db.get', 'db.set', 'db.delete', 'db.list', 'db.query', 'db.batch', 'db.usage'];
 const isDbCallMethod = (method) => DB_CALL_METHODS.some((name) => name === method);
@@ -668,7 +661,7 @@ function runDbCall(store, scope, call, limits) {
     return cursor === undefined ? { ok: false, error: 'params-invalid' } : { ok: true, result: { docs: page.docs, cursor } };
 }
 
-// --- shared/extensions/serviceDb.ts
+// --- shared/plugins/serviceDb.ts
 function dbPage(result) {
     if (!isJsonObject(result) || !Array.isArray(result.docs))
         throw new Error('unexpected db reply');
@@ -724,7 +717,7 @@ function serviceDb(call) {
     };
 }
 
-// --- shared/extensions/serviceHostCore.ts
+// --- shared/plugins/serviceHostCore.ts
 /** 이 서비스가 받기로 한 소식의 받는 곳 — 호스트가 deliver 로 넣는다. 핸들러가 던져도(비동기 포함) 서비스 밖으로 새지 않는다 */
 class ServiceEvents {
     handlers = new Map();
@@ -765,14 +758,12 @@ async function valueFor(scope, name, event, enabledIn) {
         return undefined;
     return { ...(event.directory !== undefined && { directory: event.directory }), ...event.data };
 }
-/** host.call 이 실패하면 던지는 오류 — code 는 패널 통로와 같은 오류 코드(ExtensionCallError), origin 은 network 오류가 알려 주는 주소 */
+/** host.call 이 실패하면 던지는 오류 — code 는 패널 통로와 같은 오류 코드(PluginCallError) */
 class ServiceCallError extends Error {
     code;
-    origin;
-    constructor(code, origin) {
+    constructor(code) {
         super(`service call failed: ${code}`);
         this.code = code;
-        this.origin = origin;
         this.name = 'ServiceCallError';
     }
 }
@@ -928,7 +919,7 @@ class PanelPushLimiter {
         return true;
     }
 }
-/** host.fetch (#1614) — host.call('network.fetch') 를 Response 모양으로 감싼 것뿐이라 규칙이 그대로다: network 권한 · 사용자가 허용한 주소(없으면 허용 대기에 올리고 consent-required, 거부했거나 대기가 가득 차면 network-denied — 사용자는 설정 > 플러그인 카드에서 정한다, #1642) ·
+/** host.fetch (#1614) — host.call('network.fetch') 를 Response 모양으로 감싼 것뿐이라 규칙이 그대로다: network 권한(있으면 사용자 허용 없이 어느 주소로든 — 어디로 보낼지는 플러그인 책임, #2829) ·
  *  앱 자신의 주소 거절 · http/https 만 · 기한 · 응답 크기 상한 · 같은 origin 리다이렉트만. 실패는 host.call 과 같은 ServiceCallError.
  *  서비스는 앱과 같은 프로세스라 직접 fetch·node:http 는 호스트가 못 막는다 — 설치 검사가 번들 글자로 그 흔적을 찾는다(serviceBundleScan.ts, 완전하지 않다) */
 function serviceFetch(call) {
@@ -944,7 +935,83 @@ function serviceFetch(call) {
     };
 }
 
-// --- shared/extensions/serviceHostFake.ts
+// --- shared/plugins/composerButton.ts
+const BUTTON_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+const isObjectArg = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+function titleProblem(title) {
+    if (typeof title !== 'string' || title.trim() === '' || title.length > EXTENSION_LIMITS.composerTitleLength)
+        return `title must be a non-empty string (up to ${EXTENSION_LIMITS.composerTitleLength} characters)`;
+    return undefined;
+}
+function iconProblem(icon) {
+    if (typeof icon !== 'string' || !/\.svg$/i.test(icon))
+        return 'icon must be a path to an .svg file in the plugin folder';
+    return undefined;
+}
+/** host.composer.register 인자 검사 — 틀린 곳이 있으면 그 글, 맞으면 undefined */
+function composerButtonProblem(button) {
+    if (!isObjectArg(button))
+        return 'button must be an object';
+    const { id, icon, title, action } = button;
+    if (typeof id !== 'string' || !BUTTON_ID.test(id))
+        return 'id must be letters, digits, "-" or "_" (start with a letter or digit, up to 40 characters)';
+    if (typeof action !== 'string' || action === '')
+        return 'action must be the name of an exposed method';
+    return titleProblem(title) ?? iconProblem(icon);
+}
+/** host.composer.update 인자 검사 — 틀린 곳이 있으면 그 글, 맞으면 undefined */
+function composerUpdateProblem(change) {
+    if (!isObjectArg(change))
+        return 'change must be an object';
+    const { title, active, icon } = change;
+    if (title !== undefined && titleProblem(title))
+        return titleProblem(title);
+    if (active !== undefined && typeof active !== 'boolean')
+        return 'active must be a boolean';
+    if (icon !== undefined && iconProblem(icon))
+        return iconProblem(icon);
+    return undefined;
+}
+
+// --- shared/plugins/process.ts
+// 별도 프로세스 실행 (host.process, #2823) — 무거운 일(네이티브 추론 등)을 앱 밖 프로세스에서 돌려, 그 프로세스가 죽어도 앱은 산다.
+// 앱의 Node 로 플러그인 폴더 안 스크립트를 띄우고(Electron utilityProcess), 메시지는 구조화 복제 값(Float32Array 포함)으로 오간다.
+// Node 를 모른다 — 메인 · 가짜 host 가 같이 쓴다
+/** 근거: 리더 결정(#2823) — 플러그인 하나가 동시에 띄울 수 있는 프로세스 수 */
+const SERVICE_PROCESS_LIMIT = 2;
+/** fork 의 options.args 가 받을 만한 모양인가 — 없거나 글 목록 */
+function isProcessArgs(value) {
+    return value === undefined || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
+}
+
+// --- shared/plugins/compose.ts
+// chat.compose 의 인자 (#557 · #2820) — 진짜 호출 표(calls/chat.ts)와 가짜 host 가 같이 쓴다. scripts/generate-plugin-sdk.mjs 가 가짜 host 와 함께 묶는다
+/** 지금 보는 대화에 쓰기(target 'current')의 허용 기한 — 입력창 버튼 action 은 누른 뒤 이만큼까지(그 전에 끝나면 끝날 때까지), 마이크는 닫힌 뒤 이만큼 더 (리더 결정 2026-12-02).
+ *  근거: 받아쓰기를 마무리해 넣을 몫이고, 끝나지 않는 action 으로 허용이 계속 열리지 않게 */
+const COMPOSE_CURRENT_GRACE_MS = 30_000;
+/**
+ * chat.compose 의 인자 — 모양이 틀리면 undefined(params-invalid). text 는 비지 않은 글(상한 composeChars), send 는 boolean.
+ * target 이 없으면 새 대화라 insert 를 받지 않는다(전에 없던 칸). target 'current' 는 insert 'cursor' 와 send true 중 하나만
+ */
+function parseComposeParams(params) {
+    if (typeof params !== 'object' || params === null)
+        return undefined;
+    const text = Reflect.get(params, 'text');
+    const send = Reflect.get(params, 'send');
+    const target = Reflect.get(params, 'target');
+    const insert = Reflect.get(params, 'insert');
+    if (typeof text !== 'string' || text.trim() === '' || text.length > EXTENSION_LIMITS.composeChars)
+        return undefined;
+    if (send !== undefined && typeof send !== 'boolean')
+        return undefined;
+    if (target === undefined)
+        return insert === undefined ? { text, send: send === true } : undefined;
+    if (target !== 'current' || (insert !== undefined && insert !== 'cursor') || (insert === 'cursor') === (send === true))
+        return undefined;
+    return { text, send: send === true, target, ...(insert === 'cursor' && { insert }) };
+}
+
+// --- shared/plugins/serviceHostFake.ts
 export function createFakeHost(options = {}) {
     const id = options.id ?? 'fake-service';
     const scope = options.scope ?? 'project';
@@ -955,7 +1022,6 @@ export function createFakeHost(options = {}) {
     const callLog = [];
     const cleanups = [];
     const enabled = new Set();
-    const allowedOrigins = options.allowedOrigins === undefined ? undefined : new Set(options.allowedOrigins);
     const dbLimits = { ...SERVICE_DB_LIMITS, ...options.dbLimits };
     const memoryDb = new MemoryDocStore(dbLimits);
     let inner;
@@ -989,6 +1055,23 @@ export function createFakeHost(options = {}) {
     const skills = [];
     const agents = [];
     const servers = [];
+    const composerButtons = new Map();
+    let microphone;
+    const processes = [];
+    /** 열려 있던 마이크가 마지막으로 닫힌 시각 — 닫힌 뒤 30초도 chat.compose 의 target 'current' 를 통과시킨다 (#2820) */
+    let microphoneClosedAt;
+    const closeMicrophone = () => {
+        if (microphone)
+            microphoneClosedAt = Date.now();
+        microphone = undefined;
+    };
+    const composingByMicrophone = () => microphone !== undefined || (microphoneClosedAt !== undefined && Date.now() - microphoneClosedAt < COMPOSE_CURRENT_GRACE_MS);
+    /** 도는 입력창 버튼 action 의 누른 시각들 — chat.compose 의 target 'current' 는 누른 뒤 30초까지(그 전에 끝나면 끝날 때까지)나 마이크가 열린 동안(닫힌 뒤 30초 포함)만 (#2820) */
+    const presses = [];
+    const composingByPress = () => presses.some((at) => Date.now() - at < COMPOSE_CURRENT_GRACE_MS);
+    /** 패널에서 사용자가 누른 것처럼 부른(pressPanel) 마지막 시각 — sso.reauth 는 입력창 버튼 action 이 도는 동안이나 이 뒤 30초만 (#2830) */
+    let panelPressedAt;
+    const userActed = () => composingByPress() || (panelPressedAt !== undefined && Date.now() - panelPressedAt < SSO_REAUTH_PRESS_MS);
     /** 목록에 넣고 빼는 함수를 돌려준다 — 서비스를 내릴 때도 빠진다 */
     const track = (list, item) => {
         list.push(item);
@@ -1079,16 +1162,30 @@ export function createFakeHost(options = {}) {
             const denied = await serviceCallGate(scope, method, callOptions.directory, enabledIn);
             if (denied)
                 throw new ServiceCallError(denied);
-            const origin = allowedOrigins && method === 'network.fetch' ? originOf(params) : undefined;
-            if (allowedOrigins && origin !== undefined && !allowedOrigins.has(origin))
-                throw new ServiceCallError('consent-required', origin);
+            if (options.ssoError && method === 'network.fetch' && typeof params === 'object' && params !== null && 'auth' in params && params.auth === 'sso')
+                throw new ServiceCallError(options.ssoError);
+            // chat.compose — 진짜 호출 표와 같은 차례: 모양(params-invalid) 먼저, 그다음 지금 대화 허용(not-allowed)
+            if (method === 'chat.compose') {
+                const compose = parseComposeParams(params);
+                if (!compose)
+                    throw new ServiceCallError('params-invalid');
+                if (compose.target === 'current' && !composingByPress() && !composingByMicrophone())
+                    throw new ServiceCallError('not-allowed');
+            }
+            if (method === 'sso.reauth' && !userActed())
+                throw new ServiceCallError('not-allowed');
             callLog.push({ method, params, ...(callOptions.directory !== undefined && { directory: callOptions.directory }) });
             const handler = isCallMethod(method) ? options.calls?.[method] : undefined;
             if (!handler && isDbCallMethod(method))
                 return memoryDbCall(method, params, callOptions.directory);
             if (!handler)
                 throw new ServiceCallError('io-failed');
-            return handler(params, callOptions);
+            if (method !== 'sso.reauth')
+                return handler(params, callOptions);
+            // 누름 한 번에 브라우저 한 번 (#2830) — 진짜 앱처럼 연 뒤에는 패널 누름을 지운다
+            const opened = await handler(params, callOptions);
+            panelPressedAt = undefined;
+            return opened;
         },
         tools: {
             register: (tool) => {
@@ -1121,6 +1218,93 @@ export function createFakeHost(options = {}) {
                 };
                 cleanups.push(off);
                 return off;
+            },
+        },
+        composer: {
+            register: (button) => {
+                const problem = composerButtonProblem(button);
+                if (problem !== undefined)
+                    throw new Error(`composer.register: ${problem}`);
+                if (composerButtons.has(button.id))
+                    throw new Error(`composer.register: duplicate id: ${button.id}`);
+                const entry = { id: button.id, icon: button.icon, title: button.title, action: button.action, active: false };
+                composerButtons.set(entry.id, entry);
+                const off = () => {
+                    if (composerButtons.get(entry.id) === entry)
+                        composerButtons.delete(entry.id);
+                };
+                cleanups.push(off);
+                return off;
+            },
+            update: (buttonId, change) => {
+                const problem = composerUpdateProblem(change);
+                if (problem !== undefined)
+                    throw new Error(`composer.update: ${problem}`);
+                const entry = composerButtons.get(buttonId);
+                if (!entry)
+                    throw new Error(`composer.update: unknown id: ${buttonId}`);
+                if (change.title !== undefined)
+                    entry.title = change.title;
+                if (change.icon !== undefined)
+                    entry.icon = change.icon;
+                if (change.active !== undefined)
+                    entry.active = change.active;
+            },
+        },
+        microphone: {
+            start: async (onChunk, startOptions) => {
+                if (typeof onChunk !== 'function')
+                    throw new ServiceCallError('params-invalid');
+                if (scope !== 'app' && (startOptions?.directory === undefined || !(await enabledIn(startOptions.directory))))
+                    throw new ServiceCallError('not-on');
+                if (options.microphoneError)
+                    throw new ServiceCallError(options.microphoneError);
+                if (microphone)
+                    throw new ServiceCallError('microphone-busy');
+                microphone = onChunk;
+                cleanups.push(closeMicrophone);
+            },
+            stop: closeMicrophone,
+        },
+        process: {
+            fork: async (script, forkOptions) => {
+                if (typeof script !== 'string' || script === '' || !isProcessArgs(forkOptions?.args))
+                    throw new ServiceCallError('params-invalid');
+                if (processes.filter((item) => item.running).length >= SERVICE_PROCESS_LIMIT)
+                    throw new ServiceCallError('process-limit');
+                const messageHandlers = [];
+                const exitHandlers = [];
+                const fake = {
+                    script,
+                    args: [...(forkOptions?.args ?? [])],
+                    posted: [],
+                    running: true,
+                    send(message) {
+                        if (!fake.running)
+                            throw new Error('process has exited');
+                        for (const handler of messageHandlers)
+                            handler(structuredClone(message));
+                    },
+                    exit(code) {
+                        if (!fake.running)
+                            return;
+                        fake.running = false;
+                        for (const handler of exitHandlers)
+                            handler(code);
+                    },
+                };
+                processes.push(fake);
+                // 서비스가 내려가면 진짜 앱처럼 끈다(kill 의 종료 코드는 흉내 내지 않고 0)
+                cleanups.push(() => fake.exit(0));
+                return {
+                    post: (message) => {
+                        if (fake.running)
+                            fake.posted.push(structuredClone(message));
+                    },
+                    onMessage: (handler) => void messageHandlers.push(handler),
+                    onExit: (handler) => void exitHandlers.push(handler),
+                    kill: () => fake.exit(0),
+                };
             },
         },
         panel: {
@@ -1193,12 +1377,14 @@ export function createFakeHost(options = {}) {
             const result = await callExposed(running().exposed, name, params, call);
             return result === undefined ? null : JSON.parse(JSON.stringify(result));
         },
+        /** 사용자가 패널에서 눌러 보낸 service.call 처럼 부른다 — 그 뒤 30초 동안 sso.reauth 한 번이 not-allowed 없이 calls 로 간다(가면 누름을 지운다, #2830). fake.call 은 누르지 않은 호출이다 */
+        async pressPanel(name, params, call = {}) {
+            panelPressedAt = Date.now();
+            const result = await callExposed(running().exposed, name, params, call);
+            return result === undefined ? null : JSON.parse(JSON.stringify(result));
+        },
         /** expose 한 이름 */
         names: () => [...running().exposed.keys()],
-        /** 사용자가 그 주소를 허용한 것처럼 목록에 더한다 — allowedOrigins 를 줬을 때, 다음 host.fetch 부터 통한다 */
-        allowOrigin(origin) {
-            allowedOrigins?.add(origin);
-        },
         /** host.call 로 부른 것의 기록 — 허용 앞문을 지난 것만 */
         calls: callLog,
         /** host.panel.emit 으로 밀어 보낸 소식 — 이름은 `service.<이름>`, 값은 JSON 으로 복사된 것(상한을 넘은 것은 버려져 없다) */
@@ -1224,6 +1410,34 @@ export function createFakeHost(options = {}) {
         skills: () => [...skills],
         agents: () => [...agents],
         lspServers: () => [...servers],
+        /** 마이크가 열려 있나 (host.microphone.start 뒤 stop · dispose 전) */
+        microphoneOpen: () => microphone !== undefined,
+        /** 마이크에 소리 조각이 들어온 것처럼 서비스의 onChunk 를 부른다 — 열려 있지 않으면 던진다. 진짜 앱은 16kHz 1채널 float(-1..1), 보통 0.1초(1600표본) */
+        pushMicrophone(samples) {
+            if (!microphone)
+                throw new Error('microphone is not open');
+            microphone(samples);
+        },
+        /** host.process.fork 로 띄운 프로세스 — 띄운 순서대로, 끝난 것도 남는다(running 이 false) */
+        processes: () => [...processes],
+        /** host.composer.register 로 올려 둔 입력창 버튼 — 걷거나 서비스를 내리면 빠진다 */
+        composerButtons: () => [...composerButtons.values()].map((button) => ({ ...button })),
+        /** 사용자가 그 버튼을 누른 것처럼 action 을 부른다 — 진짜 앱처럼 그 대화의 프로젝트 폴더가 directory 로 가고, 그 프로젝트에서 켜져 있어야 보인다(아니면 던진다).
+         *  action 이 도는 동안(누른 뒤 30초까지)은 chat.compose 의 target 'current' 가 not-allowed 없이 calls 로 간다 */
+        async pressComposerButton(buttonId, call) {
+            const button = composerButtons.get(buttonId);
+            if (!button || !(await enabledIn(call.directory)))
+                throw new Error(`composer button not available: ${buttonId}`);
+            const at = Date.now();
+            presses.push(at);
+            try {
+                const result = await callExposed(running().exposed, button.action, null, { directory: call.directory });
+                return result === undefined ? null : JSON.parse(JSON.stringify(result));
+            }
+            finally {
+                presses.splice(presses.indexOf(at), 1);
+            }
+        },
         /** 서비스를 내린다 — 켜 둔 프로젝트의 해제 함수 · ctx.effect 의 정리 · 소식 구독 해제 */
         async dispose() {
             projectSet?.disableAll();
@@ -1232,18 +1446,6 @@ export function createFakeHost(options = {}) {
             inner = undefined;
         },
     };
-}
-/** network.fetch 의 params.url 이 가리키는 origin — 주소가 아니면 undefined(그대로 handler 가 받는다) */
-function originOf(params) {
-    const url = typeof params === 'object' && params !== null && 'url' in params ? params.url : undefined;
-    if (typeof url !== 'string')
-        return undefined;
-    try {
-        return new URL(url).origin;
-    }
-    catch {
-        return undefined;
-    }
 }
 function isCallMethod(method) {
     return isServiceCallMethod(method);

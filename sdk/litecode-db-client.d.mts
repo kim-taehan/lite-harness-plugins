@@ -1,4 +1,4 @@
-// 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/extensions/serviceApi.ts · serviceHostCore.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
+// 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/plugins/serviceApi.ts · serviceHostCore.ts · composerButton.ts · compose.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
 import type { ServiceDbOp, ServiceDbPage, ServiceDbQuery, ServiceDbUsage } from './litecode-service.js'
 
 /** 중계가 거절했거나 db 호출이 실패했다 — code 는 서비스의 host.db 와 같다(params-invalid · not-on · no-project · doc-too-big · collection-limit · collection-full · db-full · io-failed).
