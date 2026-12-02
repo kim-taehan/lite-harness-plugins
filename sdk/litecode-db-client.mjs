@@ -1,10 +1,10 @@
-// 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/extensions/serviceApi.ts · serviceHostCore.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
+// 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/plugins/serviceApi.ts · serviceHostCore.ts · composerButton.ts · compose.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
 // 서비스가 올린 MCP 서버 프로세스에서 host.db 를 쓰는 클라이언트 — 사용법은 docs/plugin-sdk/README.md. 의존성이 없고 Node 22 의 fetch 를 쓴다. 서비스 번들(service.main)에는 넣지 않는다 — 설치 검사가 직접 fetch 를 거절한다.
 
-// --- shared/extensions/docQuery.ts
+// --- shared/plugins/docQuery.ts
 // host.db 의 이름 · 조건 검사와 조건 계산 (참조 평가기) — Node 도 SQLite 도 모른다.
-// 가짜 host(메모리)가 이 함수로 조건을 계산하고, 진짜 저장소(src/lib/docStore)는 같은 조건을 SQL 로 번역한다. 둘이 어긋나지 않게
-// 같은 사례 표를 양쪽에 돌려 확인한다(tests/unit/lib/docStore/sqliteDocStore.test.ts). 그래서 여기의 규칙이 "정답"이다:
+// 가짜 host(메모리)가 이 함수로 조건을 계산하고, 진짜 저장소(src/services/plugins/docStore)는 같은 조건을 SQL 로 번역한다. 둘이 어긋나지 않게
+// 같은 사례 표를 양쪽에 돌려 확인한다(tests/unit/services/plugins/docStore/sqliteDocStore.test.ts). 그래서 여기의 규칙이 "정답"이다:
 //  · 필드가 없거나 null · 객체 · 배열이면 어떤 조건에도 맞지 않는다(`!=` 도). 값의 종류(글 · 숫자 · 참거짓)가 조건 값과 다르면 맞지 않는다.
 //  · 글은 코드 포인트 순(SQLite 의 BINARY 비교와 같다)으로, 숫자는 크기로 비교한다. 참거짓은 `=` `!=` `in` 만 쓴다.
 //  · 정렬: 값이 없는 문서(없음 · null · 객체 · 배열) → 숫자·참거짓(거짓 < 참) → 글 순이고, 같으면 id 순. 내림차순은 통째로 뒤집는다.
@@ -218,7 +218,7 @@ function parseDocQuery(params, limits, filters) {
     return { ok: true, value: { where: conditions, ...(order.value && { orderBy: order.value }), limit, ...(after && { after }) } };
 }
 
-// --- shared/extensions/serviceDb.ts
+// --- shared/plugins/serviceDb.ts
 function dbPage(result) {
     if (!isJsonObject(result) || !Array.isArray(result.docs))
         throw new Error('unexpected db reply');
@@ -274,8 +274,8 @@ function serviceDb(call) {
     };
 }
 
-// --- shared/extensions/dbClient.ts
-// 서버(MCP) 프로세스용 host.db 클라이언트 — 앱이 서버를 띄우며 준 환경변수로 앱의 로컬 중계(src/services/extensions/db/relay.ts)에 `db.*` 를 보낸다.
+// --- shared/plugins/dbClient.ts
+// 서버(MCP) 프로세스용 host.db 클라이언트 — 앱이 서버를 띄우며 준 환경변수로 앱의 로컬 중계(src/services/plugins/db/relay.ts)에 `db.*` 를 보낸다.
 // 서비스의 host.db 와 같은 모양(serviceDb.ts 를 같이 쓴다)이고 오류 코드도 같다. 환경변수가 없으면(옛 앱 · 앱 밖에서 직접 실행 · CI) undefined 라 부르는 쪽이 파일 같은 대체 길로 물러난다.
 // 이 파일은 docs/plugin-sdk/litecode-db-client.mjs 로 생성된다(scripts/generate-plugin-sdk.mjs). Node 도 process 도 모른다 — 환경과 fetch 는 부르는 쪽이 준다
 export const DB_URL_ENV = 'LITECODE_DB_URL';
@@ -293,6 +293,7 @@ export class DbClientError extends Error {
 /** rate-limited 를 받으면 Retry-After(초, 상한 1.5초)만큼 기다렸다 최대 3번 다시 시도한다 — 서버는 토큰당 초당 1000번을 넘으면 거절한다 */
 const RETRY_MAX = 3;
 const RETRY_WAIT_CAP_MS = 1500;
+// 플러그인 SDK 에 한 파일로 묶여 나가는 파일이라 ../wait.ts 를 가져올 수 없다 — 묶음이 같은 폴더 안 파일만 합친다(generate-plugin-sdk.mjs)
 const timerSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** 환경변수에 주소와 번호표가 다 있으면 클라이언트, 아니면 undefined. options(directory)는 받아도 쓰지 않는다 — 번호표가 프로젝트를 정한다 */
 export function dbClientFrom(env, fetchFn, options = {}) {

@@ -11,7 +11,7 @@
 2. **[필수]** `id` 는 소문자·숫자·`-` 로 3~40자, `version` 은 `주.부.수`. — 테스트
 3. **[필수]** manifest 에는 앱이 아는 필드만 쓴다. 모르는 필드가 하나라도 있으면 설치가 거절된다 — 메모·분류(`category`)·`changes` 를 넣지 않는다. 분류는 `categories.json`, 업데이트 글은 `changes.txt`. — 테스트 `name` 80자 · `description` 300자 · `details` 2000자를 넘으면 설치가 거절된다(`text-invalid`).
 4. **[필수]** 새 플러그인의 manifest 파일 이름은 `plugin.json`. `extension.json` 은 옛 플러그인에만 남는다.
-5. **[필수]** `permissions` 는 앱이 아는 값만(`network` · `secrets` · `project` · `projectWrite` · `chat` · `tools` · `mcp` · `usage` · `llm` · `lsp` · `service`). `tools` · `mcp` · `lsp` · `service` 는 같은 이름의 선언과 권한이 둘 다 있거나 둘 다 없다. — 테스트
+5. **[필수]** `permissions` 는 앱이 아는 값만(`network` · `secrets` · `project` · `projectWrite` · `chat` · `tools` · `mcp` · `usage` · `llm` · `lsp` · `service` · `identity`). `tools` · `mcp` · `lsp` · `service` 는 같은 이름의 선언과 권한이 둘 다 있거나 둘 다 없다. — 테스트
    서비스가 `host.mcp.register` · `host.tools.register` 로 올린 서버 · 도구는 `service` 권한만 필요하다(`mcp` · `tools` 권한과 선언은 필요 없다). 서비스는 `host.call('secrets.get')` 을 부를 수 없다 — 비밀은 8번.
 6. **[검토]** 권한은 실제로 부르는 앱 통로에 필요한 것만 적는다. 업데이트에서 권한이 늘면 사용자가 다시 허락해야 한다 — 늘렸다면 PR 에 이유를 적는다.
 
@@ -40,7 +40,7 @@
 22. **[필수]** 플러그인 폴더마다 `README.md` 를 두고 `## 역할`(하는 일 · 앱에 닿는 자리 · 범위 · 권한마다 이유) · `## 구성`(파일 · 폴더마다 하는 일) · `## 개발`(묶기 · 테스트 · 배포) 세 절을 쓴다. 형식은 `docs/README.md` "플러그인마다 README.md". 서비스 플러그인은 `## 구성` 에 서비스 원본(`service/…`) · `build.mjs` · 패널이 부르는 `expose` 이름 · 서비스가 받는 소식을 적고 `## 개발` 에 앱에서 못 본 것을 적는다. zip 에는 들어가지 않는다(release 가 뺀다). — 테스트
 
 ## 서비스
-23. **[필수]** 서비스 선언(`service`)은 `main` 이 플러그인 폴더 안 `.mjs` 한 파일, `api` 가 1 이상 정수(앱이 아는 최신 이하), `events` · `inject` 가 허용 목록 안이다. 허용 목록은 `sdk/litecode-service.d.ts` 의 `ServiceEventName`(지금 `chat.turnEnded` · `project.filesChanged` · `usage.changed`) · `ServiceInjectKey`(`projects` · `usage`)다. 소식은 패널과 같은 권한을 가져야 하고(`chat.turnEnded` → `chat`, `project.filesChanged` → `project`, `usage.changed` → `usage`) `usage.changed` 는 프로젝트를 모르니 `scope: "app"` 만 받는다. 서비스 플러그인은 `scope` 를 적는다(20번). — 테스트
+23. **[필수]** 서비스 선언(`service`)은 `main` 이 플러그인 폴더 안 `.mjs` 한 파일, `api` 가 1 이상 정수(앱이 아는 최신 이하), `events` · `inject` 가 허용 목록 안이다. 허용 목록은 `sdk/litecode-service.d.ts` 의 `ServiceEventName`(지금 `chat.turnEnded` · `project.filesChanged` · `chat.composerChanged` · `usage.changed`) · `ServiceInjectKey`(`projects` · `usage`)다. 소식은 패널과 같은 권한을 가져야 하고(`chat.turnEnded` · `chat.composerChanged` → `chat`, `project.filesChanged` → `project`, `usage.changed` → `usage`) `usage.changed` 는 프로젝트를 모르니 `scope: "app"` 만 받는다. 서비스 플러그인은 `scope` 를 적는다(20번). — 테스트
 24. **[필수]** 서비스 소스(`service/` 아래 `.mjs` · `service.main` 파일)는 cordis 를 가져오지 않고(`from 'cordis'` 등 — 호스트가 넘기는 `host.Service` 를 쓴다), 직접 바깥 요청을 하지 않으며(전역 `fetch(` · `WebSocket` · `node:http` · `https` · `http2` · `net` · `tls` · `dns` · `dgram` · `undici` — `host.fetch` 만, 설치 검사도 거절한다 `service-network-direct`), 비밀 값을 `args` 에 넣지 않는다. MCP 서버 쪽 코드(`server/` 등 서비스 소스 밖)는 해당 없다. — 테스트
 25. **[검토]** 서비스와 패널이 같은 상태를 따로 쓰지 않는다(나중에 쓴 쪽이 이긴다). 서비스가 상태를 들고 패널은 `service.call` 로 읽기만 하거나, 키를 나눈다. 작은 영구 값은 `host.call('storage.*')`, 목록으로 쌓는 이력 · 색인 · 상태는 `host.db`(서비스 전용, 호스트 API 2, MCP 서버 프로세스는 `sdk/litecode-db-client.mjs` 로 쓴다)를 쓴다. 프로젝트별(`scope: "project"`) 서비스는 `host.call` 에 `{ directory }` 를 넘기고, 프로젝트 몫 자원은 `projectOn` 이 돌려준 함수로 되돌린다.
 26. **[검토]** AI 도구 이름을 확인한다: 서비스가 `host.tools.register` 로 올린 도구는 `<id>_<도구>`, 서비스가 `host.mcp.register`(또는 manifest `mcp`)로 올린 서버의 도구는 기본 `litecode_<id>_<도구>`, `attach: "server"` 면 `<id>_<도구>` 다. 스킬 본문의 도구 이름이 이와 같은지 본다(19번).

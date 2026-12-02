@@ -8,7 +8,7 @@ import { transformSync } from 'esbuild'
 import { describe, expect, it } from 'vitest'
 
 const KNOWN_FIELDS = ['id', 'name', 'description', 'version', 'entry', 'pages', 'details', 'litecode', 'permissions', 'type', 'locale', 'grammars', 'skills', 'agents', 'fileActions', 'tools', 'mcp', 'lsp', 'service', 'settings', 'settingsCheck', 'settingsPer', 'placement', 'scope']
-const PERMISSIONS = ['network', 'secrets', 'project', 'projectWrite', 'chat', 'tools', 'mcp', 'usage', 'llm', 'lsp', 'service']
+const PERMISSIONS = ['network', 'secrets', 'project', 'projectWrite', 'chat', 'tools', 'mcp', 'usage', 'llm', 'lsp', 'service', 'identity']
 // 선언과 권한이 짝인 필드 — desktop shared/extensions.ts 의 PLUGIN_DECLARATIONS 중 permission 이 있는 것 (<필드>-mismatch)
 const PAIRED = ['tools', 'mcp', 'lsp', 'service']
 // 서비스 선언의 허용 목록 — 정본은 desktop shared/extensions/serviceApi.ts, 사본은 sdk/litecode-service.d.ts (23번). 유니온은 사본에서 읽는다
@@ -18,7 +18,7 @@ const SERVICE_EVENTS = unionOf('ServiceEventName')
 const SERVICE_INJECT = unionOf('ServiceInjectKey')
 const SERVICE_API_LATEST = Number(/SERVICE_API_LATEST: (\d+)/.exec(sdkTypes)?.[1])
 // 소식마다 필요한 권한(패널 소식과 같은 표) — 새 소식이 생기면 sdk 와 이 표를 같이 고친다(아래 테스트가 어긋남을 잡는다)
-const EVENT_PERMISSION: Record<string, string> = { 'chat.turnEnded': 'chat', 'project.filesChanged': 'project', 'usage.changed': 'usage' }
+const EVENT_PERMISSION: Record<string, string> = { 'chat.turnEnded': 'chat', 'chat.composerChanged': 'chat', 'project.filesChanged': 'project', 'usage.changed': 'usage' }
 /** 프로젝트를 모르는 소식 — scope "app" 서비스만 받는다 */
 const APP_ONLY_EVENTS = ['usage.changed']
 const ID = /^[a-z0-9-]{3,40}$/

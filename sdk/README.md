@@ -12,7 +12,7 @@
 | `litecode-service-testing.mjs` · `.d.mts` | 앱 없이 번들을 시험하는 가짜 host |
 | `litecode-db-client.mjs` · `.d.mts` | 서비스가 올린 MCP 서버 프로세스에서 `host.db` 를 쓰는 클라이언트(서버 번들용) |
 
-모두 **생성물**이라 손으로 고치지 않는다. 원본은 `shared/extensions/serviceApi.ts`(허용 목록·소식 표)와 `serviceHostCore.ts`·`serviceHostFake.ts`이고, `node scripts/generate-plugin-sdk.mjs` 가 만든다. 원본과 어긋나면 `tests/unit/scripts/generate-plugin-sdk.test.ts` 가 실패한다.
+모두 **생성물**이라 손으로 고치지 않는다. 원본은 `shared/plugins/serviceApi.ts`(허용 목록·소식 표)와 `serviceHostCore.ts`·`serviceHostFake.ts`이고, `node scripts/generate-plugin-sdk.mjs` 가 만든다. 원본과 어긋나면 `tests/unit/scripts/generate-plugin-sdk.test.ts` 가 실패한다.
 플러그인 저장소는 옆의 `../desktop/docs/plugin-sdk/` 를 복사해 쓴다(desktop 은 두기만 하고 쓰지 않는다).
 
 ## 서비스 번들 만들기
@@ -110,16 +110,30 @@ export default bundle
 
 ## 받을 수 있는 소식
 
-서비스가 받는 앱 소식 이름은 `chat.turnEnded` · `project.filesChanged` · `usage.changed` 뿐이다. 패널에는 앱 소식을 보내지 않는다 — 앱 기능은 서비스가 받아 패널에 `host.panel.emit` 으로 넘긴다.
+서비스가 받는 앱 소식 이름은 `chat.turnEnded` · `chat.composerChanged` · `project.filesChanged` · `usage.changed` 뿐이다. 패널에는 앱 소식을 보내지 않는다 — 앱 기능은 서비스가 받아 패널에 `host.panel.emit` 으로 넘긴다.
 
 | 이름 | 앱 안의 이름 | 받는 값 | 필요한 권한 | 프로젝트 정보 |
 |---|---|---|---|---|
 | `chat.turnEnded` | `chat/turn-ended` | `{ directory?, conversationId, outcome }` | `chat` | 대화가 있으면 그 작업 폴더. 모르면 프로젝트별 서비스는 못 받는다 |
-| `project.filesChanged` | `llm/tool-done`(쓰기·고치기를 0.5초 묶음으로) | `{ directory?, paths, truncated? }` | `project` | 등록한 프로젝트 경로(worktree 포함) |
+| `chat.composerChanged` | 입력창(화면), 0.2초 묶음 | `{ directory?, conversationId, hasText, hasAttachments, busy, blocked? }` | `chat` | 그 대화의 프로젝트 폴더 |
+| `project.filesChanged` | `llm/tool-done`(쓰기·고치기) + 폴더 감시, 0.5초 묶음 | `{ directory?, paths, truncated? }` | `project` | 등록한 프로젝트 경로 |
 | `usage.changed` | `usage/changed` | `{}` | `usage` | 없음 — `scope: "app"` 서비스만 |
 
 - 프로젝트별 서비스는 **켜진 프로젝트의 소식만** 받고, 프로젝트를 모르는 소식은 버려진다(닫힌 채 실패).
+- `chat.composerChanged` 는 그 프로젝트 입력창의 **보낼 수 있는 상태**나 **보는 대화**가 바뀌면 온다(폴더마다 0.2초에 한 번까지, 마지막 값만). 값은 `host.call('chat.composerState', null, { directory })` 와 같은 모양이다.
+  - **입력창 글 내용은 주지 않는다** — `hasText`(글이 있다, 공백만이면 없다) · `hasAttachments`(첨부가 있다) 만 준다.
+  - `conversationId` 는 그 프로젝트에서 지금 보는 대화다. 다른 대화로 바꾸면 바뀐 id 로 오고, 다른 프로젝트로 옮기거나 대화를 닫으면 `null`(나머지는 `false`, `blocked` 없음)로 한 번 온다.
+  - 앱 창이 닫히거나(화면 프로세스가 죽은 때 포함) 화면을 새로 고치면 보는 대화가 있던 프로젝트에 `null` 값이 한 번 온다. 다시 뜬 화면이 대화를 보이면 그 대화로 다시 온다.
+  - 인용(quote)은 세지 않는다 — 인용만 있고 글·첨부가 없으면 `hasText`·`hasAttachments` 는 `false` 다.
+  - `busy` 는 도는 턴 · 대기열이 있다는 뜻이다. `blocked` 는 보낼 수 없는 까닭 하나 — `attention`(승인·질문 카드가 떠 있다) · `no-model`(그 대화의 모델이 설정에 없다) · `read-only`(쓸 수 없는 대화) 순으로 먼저 걸린 것. 보낼 수 있으면 없다.
 - `llm/tool-done` 은 도구 인자·결과가 새므로 직접 주지 않는다. 파일 변경은 `project.filesChanged` 로만 받는다.
+- `project.filesChanged` 는 AI 의 쓰기·고치기 도구뿐 아니라 셸·외부 편집기·git·플러그인 자기 MCP 도구 등 **어떤 길로 바뀐 파일이든** 알린다(폴더 감시, #2061). 경로는 프로젝트 기준 상대 경로를 정렬한 것이고, 한 소식에 최대 200개(넘으면 앞에서 자르고 `truncated: true`)다. 같은 파일을 두 길로 알아도 0.5초 묶음 안에서 하나로 합친다.
+  - **받는 값의 뜻이 넓어졌다**: 전에는 `paths` 의 파일이 늘 있었지만, 이제는 지워진 파일 · 지워진 폴더 · 새로 만든 폴더의 경로도 온다(지운 것도 바뀐 것이다). `paths` 를 받을 때마다 파일을 읽는 플러그인은 없는 경로(ENOENT)와 폴더를 처리해야 한다.
+  - 빌드 출력처럼 계속 쓰이는 폴더가 프로젝트 안에 있으면 한 소식의 200개가 그 경로로 찰 수 있다 — `truncated: true` 를 받으면 필요한 파일을 직접 다시 읽는다. OS 가 바뀜을 놓쳤을 때(큰 checkout 등)도 경로 없이 `truncated: true` 가 온다.
+  - 폴더 감시는 이 소식을 선언하고 켜진 서비스가 있는 프로젝트만 한다. 그 서비스가 꺼지거나 내려가면 감시를 푼다.
+  - `.git` · `node_modules` · 이름이 `.` 으로 시작하는 폴더(`.litecode` 포함) 안의 바뀜은 감시로 잡지 않는다(그 안의 AI 쓰기·고치기는 도구 소식으로 온다).
+  - 감시를 못 거는 폴더(권한·OS 한도)는 AI 도구 소식만 온다.
+  - **되풀이 주의**: 서비스가 `project.writeFile` 등으로 직접 쓴 파일도 이제 감시로 다시 소식이 온다. 소식을 받을 때마다 같은 파일을 다시 쓰는 플러그인은 끝없이 되풀이될 수 있다 — 바뀐 경로가 자기가 쓴 파일이면 건너뛰거나, 내용이 같으면 쓰지 않는다.
 - 쓸 수 있는 앱 서비스(`inject`·`ctx.get`)는 `projects` · `usage` 뿐이다(읽기용).
 
 ## 앱 기능 부르기 — host.call
@@ -131,13 +145,22 @@ const info = await host.call('project.info', {}, { directory }) // permissions �
 await host.call('storage.set', { key: 'last', value: Date.now() }, { directory })
 ```
 
-- 성공하면 값, 실패하면 `error.code` 를 가진 오류를 던진다(`permission-missing` · `not-on` · `no-project` · `method-unknown` · `no-window` · `network-denied` …).
-- 프로젝트별(`scope: "project"`) 서비스는 `directory` 가 필요하고 그 프로젝트(worktree 폴더 포함)에서 켜져 있어야 한다. 아니면 `not-on`. 앱 전체(`"app"`) 서비스는 폴더 없이도 부른다.
-- `chat.compose` · `chat.open` · `project.openFile` 은 **그 프로젝트 창이 해 준다**(앱이 창에 보내고 답을 기다린다). `chat.current` · `project.openTabs` 는 창이 값을 돌려준다. 창이 없거나 답이 없으면 `no-window` 로 거절된다.
+- 성공하면 값, 실패하면 `error.code` 를 가진 오류를 던진다(`permission-missing` · `not-on` · `no-project` · `method-unknown` · `no-window` · `address-reserved` …).
+- 프로젝트별(`scope: "project"`) 서비스는 `directory` 가 필요하고 그 프로젝트에서 켜져 있어야 한다. 아니면 `not-on`. 앱 전체(`"app"`) 서비스는 폴더 없이도 부른다.
+- `chat.compose` · `chat.open` · `project.openFile` 은 **그 프로젝트 창이 해 준다**(앱이 창에 보내고 답을 기다린다). `chat.current` · `chat.composerState` · `project.openTabs` 는 창이 값을 돌려준다. 창이 없거나 답이 없으면 `no-window` 로 거절된다.
+- `chat.composerState`(`null`) 는 그 프로젝트 입력창의 보낼 수 있는 상태를 준다 — `chat` 권한, 모양은 소식 `chat.composerChanged` 와 같다(글 내용 없이). 서비스 전용이라 패널은 부르지 못한다. 가짜 host 에서는 `createFakeHost({ calls: { 'chat.composerState': () => ({ … }) } })` 로 흉내 내고, 바뀜은 `fake.emit('chat.composerChanged', { directory, … })` 로 보낸다.
+- `chat.compose`(`{ text, send? }`) 는 새 대화를 열어 입력창을 채운다(`send: true` 면 곧바로 보낸다). **지금 보는 대화**에 쓰려면 `target: 'current'` 를 준다(권한 `chat`):
+  - `{ text, target: 'current', insert: 'cursor' }` — 지금 대화 입력창의 **커서 자리에 끼워 넣는다**(앞뒤 글자가 붙어 있으면 공백 하나를 둔다). 커서는 넣은 글 바로 뒤로 간다.
+  - `{ text, target: 'current', send: true }` — **그 글만** 지금 대화로 보낸다. 입력창에 쓰던 글 · 첨부는 그대로 남는다. 답이 오는 중이면 Enter 와 같이 그 턴에 끼워 넣는다.
+  - `insert` 와 `send` 는 둘 중 하나만 준다(둘 다 · 둘 다 없음은 `params-invalid`). `target` 이 없으면 지금처럼 새 대화이고, 그때 `insert` 를 주면 `params-invalid` 다.
+  - **사용자가 이 플러그인의 입력창 버튼을 눌러 시작한 동안만** 된다 — 그 버튼의 `action` 이 도는 동안(**누른 뒤 30초까지** — 그 전에 끝나면 끝날 때까지, action 이 끝나기 전에 부른다), 그리고 이 플러그인이 `host.microphone` 을 연 동안과 **닫힌 뒤 30초**(닫힌 까닭은 상관없다 — 남은 소리를 받아써 넣는 마무리 몫, 다시 열었다 닫으면 그때부터 다시 센다). 이 기간 밖은 `not-allowed`.
+  - 판정은 **플러그인 단위**다 — 위 기간 안이면 그 플러그인의 어느 길(action 안 · 패널의 `service.call` · 소식 처리)에서 불러도 되고, 기간 밖이면 어느 길이든 `not-allowed` 다.
+  - 못 하면: `no-conversation`(그 프로젝트의 대화를 보고 있지 않다) · `read-only`(읽기 전용 대화) · `not-ready`(`send` 인데 모델이 없거나 승인 · 질문 카드가 떠 있다 — 글은 입력창 커서 자리에 남는다).
+  - 가짜 host 도 같은 때만 통과시킨다(`fake.pressComposerButton` 이 도는 동안(누른 뒤 30초까지) · 마이크가 열린 동안과 닫힌 뒤 30초, 아니면 `not-allowed` — 모양이 틀리면 진짜처럼 `params-invalid` 가 먼저). 창의 답은 `calls: { 'chat.compose': … }` 로 흉내 낸다.
 - `panel.fullscreen`(`{ on }`) 은 그 프로젝트 오른쪽 패널에서 **이 플러그인 탭이 보이는 탭일 때** 전체 화면으로 키우고(null), `settings.open` 은 **이 플러그인 탭이 보일 때** 그 탭 위에 설정 폼을 띄워 닫힐 때 `{ saved }` 를 준다(manifest `settings` 가 있어야 한다). 보이는 탭이 없으면 조용히 성공하지 않고 `no-window` 로 거절된다.
 - `panel.open`(`{}`) 은 **이 플러그인 탭을 오른쪽 패널에 열거나 앞으로 가져온다**(null). 권한은 필요 없다 — 대신 사용자를 방해하지 않게 막아 둔다. ① 그 프로젝트 창이 보이고 있어야 한다(아니면 `no-window`). ② 사용자가 설정 > 플러그인 카드의 "패널 자동 열기" 를 끄면 `panel-open-off`(기본은 켜짐). ③ 같은 플러그인이 10초 안에 또 부르면 `panel-open-limit`(한 번만 연다). 횟수는 플러그인 하나에 하나(프로젝트가 둘이어도 같이 센다)이고, 창이 없어 못 연(`no-window`) 호출은 세지 않는다. ④ 사용자가 글을 쓰는 중(입력 칸 · 다른 플러그인 탭 안)이면 포커스는 빼앗지 않고 탭만 앞으로 온다. 가운데 탭(`placement: "center"`) 플러그인은 오른쪽 패널 탭이 없어 `no-window` 가 된다. 패널(iframe)은 이 호출을 쓸 수 없다(서비스 전용). 사용자가 닫아 둔 오른쪽 패널도 다시 열리고, 앱이 배경에 있어도 열린다. 이 코드들은 가짜 host 에서 `createFakeHost({ calls: { 'panel.open': () => { … } } })` 로 흉내 낸다.
 - `llm.ask`(`{ prompt }`) 는 **앱의 기본 모델에 한 번 묻고 답 글을 받는다**(`{ text }`). manifest `permissions` 에 `llm` 이 있어야 하고(없으면 `permission-missing`), 모델은 고를 수 없다. AI 는 도구를 쓰지 못하고 글로만 답한다. 그 프로젝트 폴더를 `directory` 로 넘겨야 한다(없으면 `no-project`) — 앱 전체 서비스도 같다. 막아 두는 것: 기본 모델이 없으면 `no-model`, 사용자가 설정 > 플러그인 카드의 "AI 에게 묻기" 를 끄면 `llm-off`(기본은 켜짐), 플러그인마다 1분에 10번을 넘으면 `llm-limit`, 질문이 32KB 를 넘으면 `prompt-too-long`, 답이 32KB 를 넘으면 `answer-too-long`, 60초 안에 답이 없으면 `llm-timeout`, AI 가 답하지 못하면 `llm-failed`. 플러그인마다 동시에 2개까지(넘으면 `llm-limit`). 실패·시간 초과도 횟수에 센다. 질문·답 32KB 는 크기 상한일 뿐 AI 사용 비용의 상한이 아니다. 패널(iframe)은 부를 수 없다. 베타로 시작한다.
-- `network.fetch` 는 허용 목록에 있는 주소만 된다. 새 주소는 이번 요청을 `consent-required`(`error.origin` 에 주소)로 거절하고 그 플러그인의 **허용 대기**에 올린다 — 설정 > 플러그인 카드에 [허용][거부] 가 보이고, 허용하면 다음 호출부터 통한다. 사용자가 거부한 주소·가득 찬 대기(주소 10개)·새 주소를 너무 자주 요청해 막힌 경우(플러그인당 한 시간에 새 주소 10개)는 `network-denied` 이다(거부한 주소는 앱을 다시 켤 때까지 다시 올리지 않는다). 가짜 host 는 `createFakeHost({ allowedOrigins: [...] })` 를 주면 그 목록 밖 주소에 `consent-required` 를 내고, `fake.allowOrigin(주소)` 로 사용자가 허용한 것처럼 바꿀 수 있다.
+- `network.fetch` 는 manifest 에 `network` 권한이 있으면 사용자 허용 없이 **어느 주소로든** 나간다 — 어디로 보낼지(SSO 토큰을 붙일 곳 포함)는 플러그인 책임이다(리더 결정 2026-12-02, #2829). 사용자 확인은 설치 확인 창의 network 권한 줄 한 번뿐이다. 앱 자신의 주소(키 프록시·엔진 등)만 `address-reserved` 로 거절한다.
 - `project.pickPath` 는 부모 창 없는 파일 고르기 창을 띄운다.
 - `project.exportFile`(`{ path, name? }`) 은 **프로젝트 안 파일 하나를 사용자가 저장 창에서 고른 프로젝트 밖 한 곳에 복사한다**(`{ saved: true, name }`, 사용자가 취소하면 `{ saved: false }`). `path` 는 프로젝트 폴더 기준 상대 경로이고 `project` 권한이 필요하다(새 권한 없음). 호출 모양: `host.call('project.exportFile', { path: 'reports/result.pdf', name: '결과서.pdf' }, { directory })`.
   - **PDF 는 플러그인이 만든다.** 앱은 PDF 를 만들어 주지 않는다 — 서버 프로세스가 `page.pdf` 같은 것으로 프로젝트 안에 파일을 만들어 두고 그 **프로젝트 안 경로**를 서비스에 넘기면, 서비스가 이 호출로 저장 창을 띄운다. 내용을 직접 넘기는 방식은 없다. **서버(MCP) 프로세스에서는 이 호출을 못 부른다** — host 는 서비스만 갖는다.
@@ -226,6 +249,66 @@ await litecode.call('events.subscribe', { events: ['service.progress'] })
 - 값은 JSON 으로 오가는 것만(순환·BigInt 는 던진다), 64KB 이하(넘으면 던진다). 초당 20번을 넘으면 **말없이 버린다** — 마지막 값이 중요하면 서비스가 모아서 보낸다.
 - 서비스가 내려간 뒤의 보내기는 버려진다.
 
+## 입력창 버튼 — host.composer
+
+서비스가 **입력창 도구 줄**에 자기 아이콘 버튼을 올린다(마이크 · 번역 · 템플릿 등 무엇이든). 앱은 자리와 순서만 정한다 — 설치 순서대로 3개까지 보이고 나머지는 ⋯ 메뉴로 간다. 새 권한은 없다.
+
+```ts
+host.expose('toggle', async (_params, { directory }) => {
+  recording = !recording
+  host.composer.update('mic', { active: recording, title: recording ? '듣는 중 — 누르면 멈춤' : '말로 입력' })
+})
+const off = host.composer.register({ id: 'mic', icon: 'icons/mic.svg', title: '말로 입력', action: 'toggle' })
+```
+
+- `icon` 은 플러그인 설치 폴더 기준 `.svg` 경로다. 폴더 밖 · 링크 · 64KB 초과는 던진다. **모양만 쓰고 색은 앱이 칠한다** — 앱은 SVG 를 CSS mask 로 써서 채워진 부분을 앱 글자색으로 칠한다(다크 모드 · 눌림 색을 따른다). 그림 안의 색은 무시되고 투명한 곳만 비니, 아이콘은 한 가지 색 모양으로 그린다. SVG 안 스크립트 · 바깥 주소는 돌지 않는다.
+- `title` 은 툴팁(80자), `action` 은 이 서비스가 `expose` 한 메서드 이름이다. 누르면 앱이 패널의 `service.call` 과 같은 길로 부르고 `directory` 는 그 대화의 프로젝트 폴더다(`params` 는 `null`).
+- `host.composer.update(id, { title?, active?, icon? })` 로 툴팁 · 눌림 표시(`active`) · 아이콘을 바꾼다. 없는 `id` 면 던진다.
+- 프로젝트별(`scope: "project"`) 서비스의 버튼은 그 프로젝트에서 켜졌을 때만 보인다. 서비스가 내려가면(끄기 · 지우기 · 다시 설치) 걷힌다.
+- 옛 앱의 host 에는 `composer` 가 없다 — `host.composer?.register(…)` 처럼 있나 본다.
+
+## 마이크 소리 받기 — host.microphone (권한 `microphone`)
+
+녹음은 앱(대화 창)이 하고, 소리 조각을 서비스에 넘긴다. 받아쓰기 · 말 끝 판단은 플러그인 몫이다.
+
+```ts
+await host.microphone.start((samples) => engine.accept(samples), { directory }) // 16kHz 1채널 float(-1..1), 0.1초(1600표본)씩
+host.microphone.stop()
+```
+
+- manifest `permissions` 에 `microphone` 이 있어야 한다. 설치 확인 창에 "마이크 소리 받기" 로 보이고, 없으면 `permission-missing`.
+- **한 번에 하나**다. 앱 전체에 마이크가 하나라서, 이미 열려 있으면(이 플러그인 · 다른 플러그인) `microphone-busy` 로 던진다.
+- 프로젝트별(`scope: "project"`) 서비스는 `directory` 에 켜진 프로젝트 폴더를 준다(아니면 `not-on`).
+- 못 열면 `ServiceCallError` 를 던진다: `microphone-hidden`(앱 창이 숨었거나 최소화됨 — 사용자가 녹음 중 표시를 볼 수 없어 열지 않는다) · `microphone-denied`(OS · 앱 마이크 사용이 막힘) · `microphone-missing` · `microphone-busy` · `microphone-failed` · `no-window`(녹음할 대화 창이 없음). 사용자에게는 앱이 마이크 오류 문구로 알린다.
+- 열린 동안 앱이 **창 위쪽**에 "‹이름›이 마이크를 쓰는 중 [멈추기]" 를 띄우고(어느 화면에서나 보인다), 입력창 버튼에는 **빨간 점**을 붙인다. `host.composer.update` 로는 지울 수 없다.
+- `stop()` · 서비스가 내려감(끄기 · 지우기 · 다시 설치) · 마이크를 연 프로젝트에서 꺼짐 · 사용자의 [멈추기] · 창이 숨음 · 최소화 · 닫힘 · 화면 잠금 · 잠자기 · 장치가 뽑힘에 바로 닫히고, 그 뒤로 조각이 오지 않는다. 다시 열려면 `start` 를 다시 부른다.
+- 웹 접속 · 모바일에서는 쓸 수 없다. 옛 앱의 host 에는 `microphone` 이 없다 — `host.microphone?.start(…)` 처럼 있나 본다.
+
+## 별도 프로세스 — host.process (권한 `process`)
+
+무거운 일(네이티브 추론 등)을 앱 밖 프로세스에서 돌린다. 그 프로세스가 죽어도 앱은 그대로다.
+
+```ts
+const worker = await host.process.fork('worker.mjs', { args: ['--fast'] }) // 플러그인 폴더 기준 경로
+worker.onMessage((message) => handle(message))
+worker.onExit((code) => { /* 다시 띄울지는 서비스가 정한다 */ })
+worker.post({ type: 'audio', samples: new Float32Array(1600) }) // 구조화 복제 값(Float32Array 포함)
+worker.kill()
+```
+
+스크립트 쪽(앱의 Node 로 도는 Electron utilityProcess)은 `process.parentPort` 로 주고받는다.
+
+```js
+process.parentPort.on('message', ({ data }) => process.parentPort.postMessage({ echo: data }))
+```
+
+- manifest `permissions` 에 `process` 가 있어야 한다. 설치 확인 창에 "별도 프로세스 실행" 으로 보이고, 없으면 `permission-missing`. 업데이트가 이 권한을 새로 더하면 다시 묻는다.
+- 스크립트는 **플러그인 폴더 안 일반 파일만** 된다 — 밖 · 링크 · 없는 파일은 `path-unsafe`. 서비스 번들과 같은 바깥 요청 흔적 점검을 fork 할 때 거쳐, 걸리면 `process-network-direct`(바깥 요청은 서비스의 `host.fetch` 로). 점검은 **그 스크립트 파일 하나만** 보고, 그 스크립트가 불러오는(`import` · `require`) 파일은 보지 않는다 — 한 파일로 묶어 두면 모두 점검된다.
+- **플러그인당 동시에 2개**까지 — 넘으면 `process-limit`. 끝난 것은 세지 않는다.
+- 서비스가 내려가면(끄기 · 지우기 · 업데이트) 앱이 모두 끈다. 그때도 `onExit` 가 불린다.
+- 그 밖의 실패: `params-invalid`(script · args 모양) · `file-too-large`(4MB 초과) · `process-failed`(띄우지 못함).
+- 옛 앱의 host 에는 `process` 가 없다 — `host.process?.fork(…)` 처럼 있나 본다.
+
 ## 바깥 요청 — host.fetch
 
 ```ts
@@ -233,7 +316,20 @@ const response = await host.fetch('https://api.example.com/items', { method: 'GE
 const items = JSON.parse(await response.text())
 ```
 
-`host.call('network.fetch')` 를 `Response` 로 감싼 것이라 규칙이 같다: `permissions` 에 `network` 가 있어야 하고, 사용자가 허용한 주소만 되며(없으면 `consent-required`, `error.origin` 에 주소 — 허용 대기에 올라 사용자가 카드에서 정한다. 거부했으면 `network-denied`), GET · POST(글 본문), 헤더는 `content-type` 만 온다. 프로젝트별(`scope: "project"`) 서비스는 `host.call` 처럼 `{ directory }` 가 필요하다(`host.fetch(url, { directory })`).
+`host.call('network.fetch')` 를 `Response` 로 감싼 것이라 규칙이 같다: `permissions` 에 `network` 가 있어야 하고(있으면 어느 주소로든 — 어디로 보낼지는 플러그인 책임), GET · POST(글 본문), 헤더는 `content-type` 만 온다. 프로젝트별(`scope: "project"`) 서비스는 `host.call` 처럼 `{ directory }` 가 필요하다(`host.fetch(url, { directory })`).
+
+### 로그인 계정으로 부르기 — `auth: 'sso'` (권한 `identity`)
+
+```ts
+const response = await host.fetch('https://pims.example.com/api/me', { auth: 'sso' })
+```
+
+업무 서버를 **SSO 로그인한 사용자 계정으로** 부를 때 쓴다. 앱이 게이트웨이에서 그 계정의 토큰을 받아 `Authorization: Bearer …` 를 붙여 보낸다 — **토큰 값은 플러그인에 오지 않는다.**
+
+- manifest `permissions` 에 `network` 와 `identity` 가 둘 다 있어야 한다. 설치 확인 창에 "로그인 계정 사용" 으로 보이고, `identity` 가 없으면 `permission-missing`. 주소 규칙(network 권한이 있으면 어느 주소로든)은 위와 같다.
+- 플러그인이 준 `authorization` 헤더는 버린다. 서버가 401 을 주면 앱이 토큰을 한 번 새로 받아 다시 보낸다.
+- 토큰을 못 받으면 `ServiceCallError` 를 던진다: `sso-not-logged-in`(SSO 로그인 계정이 없다) · `sso-reauth-required`(다시 연결이 필요하다 — 앱이 "SSO 다시 연결이 필요합니다 [다시 연결]" 알림을 띄우고, 사용자가 다시 연결하면 알림이 사라진다) · `sso-unavailable`(게이트웨이에 못 닿았다 — 잠시 뒤 다시).
+- 가짜 host 는 토큰을 붙이지 않고 `calls['network.fetch']` 가 `auth: 'sso'` 가 든 그대로 받는다. 실패 길은 `createFakeHost({ ssoError: 'sso-reauth-required' })`.
 
 **설치 검사가 번들을 훑는다.** 번들 글자에 `fetch(` · `new WebSocket` · `node:http` · `https` · `http2` · `net` · `tls` · `dns` · `dgram` · `undici` 를 쓴 흔적이 있으면 설치가 거절된다(`service-network-direct`). 올릴 때도 같은 점검을 한다. 글자 점검이라 완전하지 않고(일부러 가린 코드는 못 잡는다), 반대로 `fetch(` 라는 이름의 메서드도 걸릴 수 있다 — 그때는 이름을 바꾼다.
 
@@ -342,12 +438,15 @@ await fake.dispose() // 해제 함수·ctx.effect 정리·소식 구독 해제
 
 가짜 host 는 진짜 호스트와 **같은 논리**(소식을 켜진 프로젝트로 거르기, 프로젝트를 모르는 소식 버리기, 선언 밖 소식 거절)를 쓰고, 같은 시나리오 표가 같은 결과를 내는지 desktop 테스트가 확인한다. 다만 이런 것은 흉내 내지 않는다.
 
-- 프로젝트 폴더의 worktree 작업 폴더를 등록 프로젝트로 알아보는 일(진짜 호스트만).
 - 패널 통로가 하는 `not-on` 검사(그 프로젝트에서 꺼진 서비스를 패널이 부르면 실패) — `fake.call` 은 부르는 대로 부른다.
 - `host.call` 의 값: 앞문(허용 목록 · `scope` 의 `not-on`)만 진짜와 같고, 돌려줄 값은 `createFakeHost({ calls: { 'project.info': () => … } })` 로 준다. 권한(`permissions`)·창 응답은 흉내 내지 않는다. 부른 기록은 `fake.calls`.
 - `host.tools` · `host.mcp`: 가짜 host 는 이름·모양 검사와 올림·걷기만 같다. 도구는 `fake.tools()` · `fake.callTool(이름, 인자, { directory })`(그 프로젝트에서 켜진 때만), 서버는 `fake.mcpServers()` 로 보고 띄우지는 않는다.
 - `host.dir` 은 `createFakeHost({ dir: '/시험용/폴더' })` 로 정한다(기본 `/fake/plugin`). `host.grammars.register` 는 `scope: "app"` 만 되고(아니면 던진다) id 겹침을 보며, 올린 것은 `fake.grammars()` 로 본다(모양 · 내장 확장자 거름은 진짜 앱이 한다). `host.locale` · `skills` · `agents` · `lsp` 도 `fake.locales()` · `skills()` · `agents()` · `lspServers()` 로 본다.
 - `host.db`: 가짜 host 가 메모리로 같은 `host.db` 를 흉내 낸다 — 인자 검사 · 조건 계산 · 한도 · 오류 코드는 진짜 앱과 같은 코드를 쓰고 같은 사례를 양쪽에 돌려 확인한다(프로젝트별 서비스는 `directory` 글자 그대로 이름 공간, 파일은 쓰지 않는다). 한도를 줄여 `db-full` 같은 길을 시험하려면 `createFakeHost({ dbLimits: { totalBytes: 1000 } })`. `calls: { 'db.get': … }` 로 직접 흉내 내면 그것이 먼저다.
+- `host.composer`: 가짜 host 는 모양 검사 · id 겹침과 올림 · 바꿈 · 걷기만 같고 아이콘 파일은 읽지 않는다. 올린 버튼은 `fake.composerButtons()`, 누르기는 `fake.pressComposerButton(id, { directory })`(그 프로젝트에서 켜진 때만) — 누른 action 이 도는 동안은 `chat.compose` 의 `target: 'current'` 가 `not-allowed` 없이 `calls` 로 간다.
+- `host.microphone`: 가짜 host 는 녹음하지 않는다. `start` 뒤 `fake.pushMicrophone(new Float32Array(1600))` 로 조각을 밀어 넣고, `fake.microphoneOpen()` 으로 열렸나 본다. 실패 길은 `createFakeHost({ microphoneError: 'microphone-denied' })`. 권한(`permissions`)은 흉내 내지 않는다.
+- `host.fetch(url, { auth: 'sso' })`: 가짜 host 는 토큰을 붙이지 않는다. 실패 길은 `createFakeHost({ ssoError: 'sso-reauth-required' })`, 아니면 `calls['network.fetch']` 가 받는다.
+- `host.process`: 가짜 host 는 스크립트를 실행하지 않는다. `fake.processes()` 로 띄운 것(`script` · `args` · `posted` · `running`)을 보고, `send(message)` 로 프로세스가 보낸 메시지를, `exit(code)` 로 죽음을 흉내 낸다. 한도(2개)와 내리면 꺼짐은 진짜와 같고, 파일 · 권한 · 바깥 요청 점검은 흉내 내지 않는다.
 - `host.panel.emit` 은 패널에 가지 않고 `fake.pushes()` 에 쌓인다(이름 검사 · JSON 복사 · 64KB · 초당 20번은 진짜와 같다).
 - `static inject` 가 manifest 밖 키를 쓰는지 따지는 일.
 - 1초 정리 기한·읽기 기한.
@@ -388,7 +487,7 @@ await fake.dispose() // 해제 함수·ctx.effect 정리·소식 구독 해제
 
 가짜 host 시험은 앱이 서비스를 올리고 패널이 묻는 길을 보지 못한다. 서비스를 바꾸거나 호스트 API 를 바꾼 PR 은 사람이 개발 앱에서 한 번 확인한다. 예는 플러그인 저장소의 `plugins/service-example`(턴 세기 — 의존성이 없어 빌드 없이 폴더 그대로 연결된다).
 
-1. 개발 앱을 띄운다 — `npm run dev`. 개발 모드(#1348)는 개발 실행(`npm run dev`)과 플러그인 개발자용 설치본(`scripts/builder.mjs --plugin-dev`)에서만 있고, 일반 설치본에는 없다. 개발 실행은 설치본과 저장 공간이 달라(`litecode-dev`) 모델 연결이 비어 있으니 대화를 하려면 다시 넣는다.
+1. 개발 앱을 띄운다 — `npm run dev`. 개발 모드(#1348)는 개발 실행(`npm run dev`)과 플러그인 개발자용 설치본(`scripts/builder.mjs --plugin-dev`)에서만 있고, 일반 설치본에는 없다. 개발 실행은 설치본과 저장 공간이 달라(`litecode-dev`) 모델 연결이 비어 있으니 대화를 하려면 다시 넣는다. 개발 실행은 라이센스를 검사하지 않는다(#2032). 설치본은 라이센스가 있어야 열린다(#2013) — `--plugin-dev` 설치본은 운영 키로 서명한 라이센스만 받으니 발급 담당자에게 받는다.
 2. 설정 › 기능 › 플러그인 탭의 **개발 중** 묶음에서 **폴더 연결** 을 눌러 `plugins/service-example` 폴더를 고른다. 연결하면 곧바로 zip 설치와 같은 검사·설치를 하고, 폴더가 바뀔 때마다(1초 조용해지면) 다시 설치한다. 개발자 본인 폴더라 동의를 받은 것으로 본다(카드에 DEV 표시) — 일반 zip 설치처럼 "출처를 확인했습니다" 창은 뜨지 않는다.
 3. 범위 플러그인이라 줄에 **모든 프로젝트** · **이 프로젝트 (이름)** 버튼이 뜬다. 하나를 고르면 그 범위로 설치되어 켜진다. 실패하면 같은 줄에 사유가 나온다(고친 뒤 **지금 다시 읽기**).
 4. 플러그인 목록의 카드에 **서비스** 칩이 있고 스위치가 켜져 있는지 본다. 카드에 "다시 동의해야 합니다" · "다시 설치해야 합니다" 가 보이면 실패다.
