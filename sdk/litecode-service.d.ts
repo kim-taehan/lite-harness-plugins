@@ -24,7 +24,7 @@ export interface ServiceEventMap {
 }
 
 /** host.call 로 부를 수 있는 앱 호출 표의 메서드 — 패널이 쓰는 이름과 같고, 권한은 manifest permissions 로 패널과 같게 검사한다 */
-export type ServiceCallMethod = 'storage.get' | 'storage.set' | 'storage.delete' | 'secrets.set' | 'secrets.delete' | 'network.fetch' | 'network.connection' | 'network.setConnection' | 'project.info' | 'project.readFile' | 'project.openFile' | 'project.openTabs' | 'project.pickPath' | 'project.changedFiles' | 'project.listDir' | 'project.findFiles' | 'project.countFiles' | 'project.fileInfo' | 'project.writeFile' | 'project.removeFile' | 'project.exportFile' | 'settings.summary' | 'settings.check' | 'chat.compose' | 'chat.open' | 'chat.current' | 'chat.composerState' | 'chat.exists' | 'chat.titles' | 'mcp.call' | 'mcp.status' | 'usage.summary' | 'panel.notify' | 'panel.fullscreen' | 'panel.open' | 'settings.open' | 'llm.ask' | 'db.get' | 'db.set' | 'db.delete' | 'db.list' | 'db.query' | 'db.batch' | 'db.usage'
+export type ServiceCallMethod = 'storage.get' | 'storage.set' | 'storage.delete' | 'secrets.set' | 'secrets.delete' | 'network.fetch' | 'network.connection' | 'network.setConnection' | 'sso.reauth' | 'sso.status' | 'project.info' | 'project.readFile' | 'project.openFile' | 'project.openTabs' | 'project.pickPath' | 'project.changedFiles' | 'project.listDir' | 'project.findFiles' | 'project.countFiles' | 'project.fileInfo' | 'project.writeFile' | 'project.removeFile' | 'project.exportFile' | 'settings.summary' | 'settings.check' | 'chat.compose' | 'chat.open' | 'chat.current' | 'chat.composerState' | 'chat.exists' | 'chat.titles' | 'mcp.call' | 'mcp.status' | 'usage.summary' | 'panel.notify' | 'panel.fullscreen' | 'panel.open' | 'settings.open' | 'llm.ask' | 'db.get' | 'db.set' | 'db.delete' | 'db.list' | 'db.query' | 'db.batch' | 'db.usage'
 
 /** host.call 이 던지는 오류 — code 는 패널 통로와 같은 오류 코드(permission-missing · not-on · no-project · method-unknown · no-window · address-reserved …) */
 export interface ServiceCallError extends Error {
@@ -115,6 +115,8 @@ export interface ServiceHost {
    *  chat.compose 는 새 대화를 연다. { target: 'current', insert: 'cursor' } 면 지금 보는 대화 입력창의 커서 자리에 끼워 넣고, { target: 'current', send: true } 면 그 글만 지금 대화로 보낸다(입력창의 글 · 첨부는 그대로, 답이 오는 중이면 그 턴에 끼워 넣는다).
    *  target 'current' 는 사용자가 이 플러그인의 입력창 버튼을 눌러 그 action 이 도는 동안(누른 뒤 30초까지) · 이 플러그인이 마이크를 연 동안과 닫힌 뒤 30초만 된다(판정은 플러그인 단위, 아니면 not-allowed). 못 하면 no-conversation · read-only · not-ready(send 인데 모델이 없거나 승인 · 질문 카드 — 글은 입력창에 남는다).
    *  panel.open 은 자기 탭을 오른쪽 패널에 열거나 앞으로 가져온다(권한 없이) — 사용자가 설정 > 플러그인에서 끄면 panel-open-off, 10초 안에 또 부르면 panel-open-limit. 입력 중이면 포커스는 그대로 둔다.
+   *  sso.reauth 는 앱 알림의 [다시 연결]처럼 브라우저로 SSO 다시 연결 화면을 연다(true, identity 권한) — 그 플러그인의 입력창 버튼 action 이 도는 동안(누른 뒤 30초까지)이나 패널에서 사용자가 누른 service.call 뒤 30초만(아니면 not-allowed). 누름 한 번에 브라우저 한 번 — 다시 연결이 이미 도는 중이면 새로 열지 않고 true. 계정이 없으면 sso-not-logged-in.
+   *  sso.status 는 { loggedIn, reauthNeeded } — 다시 연결이 끝났는지 다시 묻는다. 토큰·로그인 키는 싣지 않는다.
    *  빠진 것: panel.args · panel.navigate(패널이 화면을 옮기는 것) · events.subscribe(ctx.on 을 쓴다) · service.call · service.list */
   call(method: ServiceCallMethod, params?: unknown, options?: { directory?: string }): Promise<unknown>
   /** 자기 패널(같은 플러그인)에 소식을 밀어 보낸다 — 이름은 `service.<name>` 이 되고, 패널은 `events.subscribe(['service.<name>'])`(service 권한)로 받는다.

@@ -62,6 +62,8 @@ export interface FakeHost {
   composerButtons(): (ServiceComposerButton & { active: boolean })[]
   /** 사용자가 그 버튼을 누른 것처럼 action 을 부른다 — directory 가 ExposedCall.directory 로 가고, 그 프로젝트에서 켜져 있어야 한다(아니면 던진다). 결과는 JSON 으로 오간 값 */
   pressComposerButton(id: string, call: { directory: string }): Promise<unknown>
+  /** 사용자가 패널에서 눌러 보낸 service.call 처럼 부른다 — 그 뒤 30초 동안 sso.reauth 한 번이 not-allowed 없이 calls 로 간다(가면 누름을 지운다). call 은 누르지 않은 호출이다 */
+  pressPanel(name: string, params?: unknown, call?: ExposedCall): Promise<unknown>
   /** host.call 로 부른 것의 기록 — 허용 앞문을 지난 것만 */
   calls: { method: string; params: unknown; directory?: string }[]
   /** host.tools.register 로 올려 둔 AI 도구 — AI 에 보이는 이름(`<id>_<이름>`). 해제하거나 서비스를 내리면 빠진다 */

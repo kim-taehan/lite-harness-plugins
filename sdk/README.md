@@ -331,6 +331,23 @@ const response = await host.fetch('https://pims.example.com/api/me', { auth: 'ss
 - 토큰을 못 받으면 `ServiceCallError` 를 던진다: `sso-not-logged-in`(SSO 로그인 계정이 없다) · `sso-reauth-required`(다시 연결이 필요하다 — 앱이 "SSO 다시 연결이 필요합니다 [다시 연결]" 알림을 띄우고, 사용자가 다시 연결하면 알림이 사라진다) · `sso-unavailable`(게이트웨이에 못 닿았다 — 잠시 뒤 다시).
 - 가짜 host 는 토큰을 붙이지 않고 `calls['network.fetch']` 가 `auth: 'sso'` 가 든 그대로 받는다. 실패 길은 `createFakeHost({ ssoError: 'sso-reauth-required' })`.
 
+### SSO 다시 연결 — `sso.reauth` · `sso.status` (권한 `identity`)
+
+```ts
+// 패널의 [재인증] 버튼 → service.call('reauth') → 서비스에서
+await host.call('sso.reauth', {}, { directory }) // true — 브라우저로 다시 연결 화면을 열었다
+const { loggedIn, reauthNeeded } = await host.call('sso.status', {}, { directory }) // 끝났는지 다시 묻는다
+```
+
+`sso-reauth-required` 를 받았을 때 플러그인 화면에서 사용자가 바로 다시 연결할 수 있게 한다. 앱 알림의 [다시 연결]과 같은 일이다 — 브라우저로 게이트웨이의 다시 연결 화면을 열고, 토큰이 들어올 때까지 앱이 몇 초마다 다시 받아 본다.
+
+- `sso.reauth` 는 시작했으면 `true`. SSO 로그인 계정이 없으면 `sso-not-logged-in`, 브라우저를 못 열면 `io-failed`.
+- **사용자가 그 플러그인을 막 누른 때만 된다** — 브라우저가 함부로 뜨지 않게. ① 그 플러그인의 입력창 버튼(`host.composer`) `action` 이 도는 동안(누른 뒤 30초까지 — `chat.compose` 의 지금 대화 쓰기와 같은 판정), ② 그 플러그인 패널에서 사용자가 눌러 보낸 `service.call` 뒤 30초. 그 밖(패널이 열리자마자 · 타이머로 부른 `service.call` · 숨은 탭 · 소식 처리 · 마이크)은 `not-allowed`. 패널 쪽은 앱이 "그 탭이 보이고, 포커스가 그 패널에 있고, 브라우저의 사용자 동작 표시가 켜져 있다"로 막 눌렀음을 본다 — 패널 버튼의 클릭 처리에서 곧바로 `service.call` 을 부른다.
+- **누름 한 번에 브라우저 한 번.** 브라우저를 열면 그 누름은 쓴 것이 되어, 같은 누름으로 또 부르면 `not-allowed`. 다시 연결이 이미 도는 중(토큰을 기다리는 중)이면 브라우저를 새로 열지 않고 `true` 를 준다.
+- `sso.status` 는 `{ loggedIn, reauthNeeded }` — 로그인 계정이 있나, 다시 연결이 아직 필요한가. 다시 연결이 끝나면(토큰을 받으면) `reauthNeeded` 가 `false` 가 된다. 아무 때나 부를 수 있다.
+- 둘 다 `identity` 권한이 있어야 한다(없으면 `permission-missing`). 토큰·로그인 키는 결과에 없다. 패널(iframe)은 직접 부를 수 없다(서비스 전용).
+- 가짜 host: `calls: { 'sso.reauth': () => true, 'sso.status': () => ({ loggedIn: true, reauthNeeded: false }) }` 로 흉내 낸다. `sso.reauth` 는 진짜처럼 `fake.pressComposerButton` 이 도는 동안(누른 뒤 30초까지)과 `fake.pressPanel(이름, 인자, { directory })`(사용자가 패널에서 누른 것처럼 부른다) 뒤 30초 동안 한 번만(`calls` 로 가면 누름을 지운다) `calls` 로 가고, 아니면 `not-allowed`. `fake.call` 은 누르지 않은 패널 호출이다.
+
 **설치 검사가 번들을 훑는다.** 번들 글자에 `fetch(` · `new WebSocket` · `node:http` · `https` · `http2` · `net` · `tls` · `dns` · `dgram` · `undici` 를 쓴 흔적이 있으면 설치가 거절된다(`service-network-direct`). 올릴 때도 같은 점검을 한다. 글자 점검이라 완전하지 않고(일부러 가린 코드는 못 잡는다), 반대로 `fetch(` 라는 이름의 메서드도 걸릴 수 있다 — 그때는 이름을 바꾼다.
 
 ## 문서 저장소 — host.db

@@ -66,6 +66,26 @@ describe('pims-api 서비스', () => {
     expect((result as { message: string }).message).not.toContain(code)
   })
 
+  it('재인증은 패널에서 누른 호출이면 앱의 sso.reauth 를 부른다', async () => {
+    const fake = createFakeHost({ id: 'pims-api', scope: 'app', calls: { 'sso.reauth': () => true, 'sso.status': () => ({ loggedIn: true, reauthNeeded: false }) } })
+    fake.mount(bundle)
+    expect(await fake.pressPanel('reauth')).toEqual({ ok: true, result: true })
+    expect(await fake.call('status')).toEqual({ ok: true, result: { loggedIn: true, reauthNeeded: false } })
+  })
+
+  it('누르지 않은 재인증은 앱이 거절하고 안내 문구로 바꾼다', async () => {
+    const fake = createFakeHost({ id: 'pims-api', scope: 'app', calls: { 'sso.reauth': () => true } })
+    fake.mount(bundle)
+    const result = await fake.call('reauth')
+    expect(result).toMatchObject({ ok: false, code: 'not-allowed' })
+  })
+
+  it('SSO 로그인이 없으면 fetch 가 sso-not-logged-in 을 안내한다 (가짜 host ssoError)', async () => {
+    const fake = createFakeHost({ id: 'pims-api', scope: 'app', ssoError: 'sso-not-logged-in', calls: { 'network.fetch': () => ({ status: 200, body: '' }) } })
+    fake.mount(bundle)
+    expect(await fake.call('get', { path: '/x' })).toMatchObject({ ok: false, code: 'sso-not-logged-in' })
+  })
+
   it('모르는 오류는 코드를 그대로 보인다', async () => {
     expect(await start(failWith('io-failed')).call('get', { path: '/x' })).toMatchObject({ ok: false, message: expect.stringContaining('io-failed') })
   })

@@ -192,6 +192,8 @@ function isAppOnlyServiceEvent(event) {
  *  chat.composerState → ComposerState(composerState.ts — 그 프로젝트 입력창의 보낼 수 있는 상태, 글 내용 없이) 는 chat 권한, 화면이 답한다(#2822). 서비스 전용 — 패널은 부르지 못한다.
  *  llm.ask { prompt } → { text } 는 앱의 기본 모델에 한 번 묻는다(llm 권한 필요, 위 LLM_ASK_* 제한 — 횟수·동시 수 넘으면 llm-limit).
  *  project.exportFile { path, name? } → { saved, name? } 는 프로젝트 안 파일 하나를 사용자가 저장 창에서 고른 곳에 복사한다(project 권한, 고른 경로는 돌려주지 않는다). 서비스 전용 — 패널은 부르지 못한다.
+ *  sso.reauth → true 는 앱 알림의 [다시 연결]과 같이 브라우저로 SSO 다시 연결 화면을 연다(identity 권한 — 사용자가 그 플러그인을 누른 직후에만(입력창 버튼 action 중 · 패널에서 누른 service.call 뒤 30초), 아니면 not-allowed · 계정이 없으면 sso-not-logged-in),
+ *  sso.status → { loggedIn, reauthNeeded } 로 끝났는지 다시 묻는다(#2830). 토큰·로그인 키는 싣지 않는다.
  *  db.get · set · delete · list · query · batch · usage 는 플러그인 하나의 문서 저장소(host.db, 권한 없이 — storage 와 같은 급, 아래 SERVICE_DB_LIMITS 한도). 서비스 전용이라 패널은 부르지 못한다(PANEL_CALL_METHODS 에 없다).
  *  빠진 것: secrets.get(서비스는 비밀을 읽지 않는다 — 비밀은 ${secret:}→mcp.env 로만 자식 프로세스에 전달된다, 쓰기·지우기 secrets.set · secrets.delete 는 된다), 그리고 서비스에 뜻이 없는 panel.args(파일 메뉴로 그 탭에 넘어온 값을 패널이 읽는 것) · panel.navigate(패널이 화면을 옮기는 것, #1778) · events.subscribe(서비스는 ctx.on) · service.call · service.list(자기 자신).
  *  화면이 해야 끝나는 것(SERVICE_UI_METHODS — panel.fullscreen · panel.open · settings.open 포함)도 허용한다 — 메인이 그 프로젝트 폴더의 창에 화면 동작을 보내고 답을 받는다. 보이는 그 플러그인 탭이 없으면 no-window. project.pickPath 는 부모 없는 고르기 창을 띄운다.
@@ -205,6 +207,8 @@ const SERVICE_CALL_METHODS = [
     'network.fetch',
     'network.connection',
     'network.setConnection',
+    'sso.reauth',
+    'sso.status',
     'project.info',
     'project.readFile',
     'project.openFile',
@@ -248,6 +252,8 @@ const SERVICE_UI_METHODS = ['chat.compose', 'chat.open', 'project.openFile', 'ch
 function isServiceCallMethod(value) {
     return typeof value === 'string' && SERVICE_CALL_METHODS.some((method) => method === value);
 }
+/** sso.reauth (#2830) — 패널에서 사용자가 누른 service.call 뒤 이만큼 다시 연결을 허용한다. 근거: 누른 뒤 서비스가 상태를 묻고 브라우저를 여는 데 넉넉한 시간(입력창 마이크 마무리 몫과 같은 30초) */
+const SSO_REAUTH_PRESS_MS = 30_000;
 /** 근거: 진행 상황 · 상태 요약 같은 작은 값이 목적이다. 큰 자료는 service.call 로 당겨 가게 */
 const PANEL_PUSH_MAX_BYTES = 64 * 1024;
 /** 근거: 화면 갱신이 1초에 몇 번이면 충분하다 — 넘으면 말없이 버린다(마지막 값이 필요하면 서비스가 모아 보낸다) */
@@ -1063,6 +1069,9 @@ export function createFakeHost(options = {}) {
     /** 도는 입력창 버튼 action 의 누른 시각들 — chat.compose 의 target 'current' 는 누른 뒤 30초까지(그 전에 끝나면 끝날 때까지)나 마이크가 열린 동안(닫힌 뒤 30초 포함)만 (#2820) */
     const presses = [];
     const composingByPress = () => presses.some((at) => Date.now() - at < COMPOSE_CURRENT_GRACE_MS);
+    /** 패널에서 사용자가 누른 것처럼 부른(pressPanel) 마지막 시각 — sso.reauth 는 입력창 버튼 action 이 도는 동안이나 이 뒤 30초만 (#2830) */
+    let panelPressedAt;
+    const userActed = () => composingByPress() || (panelPressedAt !== undefined && Date.now() - panelPressedAt < SSO_REAUTH_PRESS_MS);
     /** 목록에 넣고 빼는 함수를 돌려준다 — 서비스를 내릴 때도 빠진다 */
     const track = (list, item) => {
         list.push(item);
@@ -1163,13 +1172,20 @@ export function createFakeHost(options = {}) {
                 if (compose.target === 'current' && !composingByPress() && !composingByMicrophone())
                     throw new ServiceCallError('not-allowed');
             }
+            if (method === 'sso.reauth' && !userActed())
+                throw new ServiceCallError('not-allowed');
             callLog.push({ method, params, ...(callOptions.directory !== undefined && { directory: callOptions.directory }) });
             const handler = isCallMethod(method) ? options.calls?.[method] : undefined;
             if (!handler && isDbCallMethod(method))
                 return memoryDbCall(method, params, callOptions.directory);
             if (!handler)
                 throw new ServiceCallError('io-failed');
-            return handler(params, callOptions);
+            if (method !== 'sso.reauth')
+                return handler(params, callOptions);
+            // 누름 한 번에 브라우저 한 번 (#2830) — 진짜 앱처럼 연 뒤에는 패널 누름을 지운다
+            const opened = await handler(params, callOptions);
+            panelPressedAt = undefined;
+            return opened;
         },
         tools: {
             register: (tool) => {
@@ -1358,6 +1374,12 @@ export function createFakeHost(options = {}) {
         },
         /** 패널의 service.call 처럼 expose 한 메서드를 부른다 — 결과는 JSON 으로 오간 값(undefined 는 null) */
         async call(name, params, call = {}) {
+            const result = await callExposed(running().exposed, name, params, call);
+            return result === undefined ? null : JSON.parse(JSON.stringify(result));
+        },
+        /** 사용자가 패널에서 눌러 보낸 service.call 처럼 부른다 — 그 뒤 30초 동안 sso.reauth 한 번이 not-allowed 없이 calls 로 간다(가면 누름을 지운다, #2830). fake.call 은 누르지 않은 호출이다 */
+        async pressPanel(name, params, call = {}) {
+            panelPressedAt = Date.now();
             const result = await callExposed(running().exposed, name, params, call);
             return result === undefined ? null : JSON.parse(JSON.stringify(result));
         },
