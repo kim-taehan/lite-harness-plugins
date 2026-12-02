@@ -31,4 +31,4 @@
 - 테스트: `npm test -- --project pims-api`.
 - 앱에서 본 것: 0.2.35 앱에서 GET `/api/common/users/info` 가 200(2026-12-02).
 - 앱에서 못 본 것: POST 와 [재인증] · 로그인 상태 — `sso.reauth` · `sso.status` 는 desktop #2832(0.2.36)부터다(옛 앱은 `method-unknown` 안내). `sso.reauth` 는 패널이 보이고 포커스가 있을 때 사용자가 누른 `service.call` 뒤 30초 안에만 된다(아니면 `not-allowed`). 패널은 가짜 부모 창으로 GET · POST 본문 검사 · 재인증 흐름만 확인했다.
-- 배포: 시험용이라 목록에 내지 않는다(`categories.json` 에 `unlisted`).
+- 배포: `categories.json` 에 `dev-tool`. 머지 뒤 `npm run release -- pims-api` (docs/guides/publish.md).
