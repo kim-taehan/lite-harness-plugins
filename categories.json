@@ -14,5 +14,6 @@
   "token-pet": "game",
   "ui-test": "dev-tool",
   "vi-pack": "unlisted",
+  "voice-input": "unlisted",
   "zh-cn-pack": "locale"
 }
