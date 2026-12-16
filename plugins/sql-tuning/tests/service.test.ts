@@ -31,8 +31,8 @@ describe('manifest ↔ 서비스', () => {
     expect(manifest.mcp).toBeUndefined()
     expect(manifest.skills).toBeUndefined()
     expect(manifest.permissions).toContain('service')
-    expect(manifest.permissions).not.toContain('secrets') // 비밀 칸 저장 · ${secret:} 해석에는 권한이 필요 없고, secrets.* 호출은 쓰지 않는다
-    expect([...manifest.permissions].sort()).toEqual(['project', 'projectWrite', 'service'])
+    // secrets 는 설정 화면(settings.html)이 비밀번호 칸을 그리려고만 둔다 — 서비스 · 패널은 secrets.* 를 부르지 않는다(아래 검사)
+    expect([...manifest.permissions].sort()).toEqual(['project', 'projectWrite', 'secrets', 'service'])
     expect(manifest.service).toMatchObject({ main: 'service.mjs', api: 1 })
   })
 
@@ -42,9 +42,10 @@ describe('manifest ↔ 서비스', () => {
     expect(status).toContain("name: 'server_status'")
   })
 
-  it('패널은 비밀 값을 읽지 않는다 — 비밀은 secret 칸 + ${secret:} 로 서버에만 간다', () => {
-    const panel = readFileSync(path.join(here, 'index.html'), 'utf8')
-    expect(panel).not.toMatch(/secrets\./)
+  it('패널 · 서비스 · 설정 화면은 비밀 값을 읽지 않는다 — 비밀은 secret 칸 + ${secret:} 로 서버에만 간다', () => {
+    for (const file of ['index.html', 'service/index.mjs', 'settings.html', 'settings-url.js']) {
+      expect(readFileSync(path.join(here, file), 'utf8'), file).not.toMatch(/secrets\./)
+    }
   })
 
   it('MCP 서버 env 의 자리표시는 설정 칸과 맞고 비밀번호는 secret 로만 간다', () => {

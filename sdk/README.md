@@ -95,6 +95,72 @@ export default bundle
 - `pages` 를 모르는 옛 앱은 이 필드를 모르는 필드로 보고 설치를 거절한다. `pages` 를 쓰는 플러그인은 `plugin.json` 의 최상위 `litecode` 에 이 기능이 들어간 앱 최소 버전을 적는다 — 그러면 옛 앱은 "모르는 필드" 대신 "앱 버전이 낮다" 로 거절한다.
 - 설치할 때 `pages` 에 적은 파일이 zip 에 있고 `.html` 인지 본다(`page-missing` · `page-not-html` · `pages-invalid`). 서비스는 `panel.navigate` 를 부를 수 없다(옮길 패널이 없다).
 
+## 설정 화면을 직접 그리기 — settings.html (베타)
+
+설치 2단계와 설정 › 플러그인 [고치기] 의 연결 정보 칸은 앱이 `settings` 선언대로 그린다. 배치(전체 너비 · 여러 줄 입력 · 처음 값 · 묶음)를 바꾸고 싶으면 **`plugin.json` 옆에 `settings.html` 을 둔다** — 그러면 그 칸을 플러그인 HTML 이 그린다. 파일이 없으면 아무것도 달라지지 않는다.
+
+```
+my-plugin/
+  plugin.json      ← settings 선언은 그대로 (settingsPage 같은 필드는 적지 않는다)
+  settings.html    ← 있으면 앱 칸 대신 이것
+  settings.js      ← 같은 폴더의 스크립트 · 스타일 · 이미지는 패널처럼 읽어 끼운다
+```
+
+```json
+{
+  "settings": [
+    { "key": "baseUrl", "label": "대상 주소", "type": "text", "required": true },
+    { "key": "password", "label": "비밀번호", "type": "secret" }
+  ],
+  "settingsCheck": "check_connection",
+  "permissions": ["service", "secrets"]
+}
+```
+
+- **필드가 아니라 파일인 까닭** — `plugin.json` 에 모르는 필드가 있으면 옛 앱이 설치를 거절한다. 파일 하나는 옛 앱이 보지 않으므로, 옛 앱에서는 앱이 그린 칸으로 그대로 설치 · 설정된다. 앱 최소 버전(`litecode`)을 올릴 필요가 없다.
+- **`settings` 선언은 그대로 둔다.** 저장 · 필수 검사 · 「연결 정보 필요」 표시 · `${storage:키}` / `${secret:키}` 주입 · 프로젝트마다 저장(`settingsPer`)은 선언을 보고 앱이 한다. 페이지는 값을 보여 주고 받기만 한다 — 선언에 없는 키는 버려진다. 선언이 없으면 페이지도 쓰지 않는다.
+- `secret` 칸이 있으면 `permissions` 에 `secrets` 가 있어야 페이지를 쓴다(페이지가 입력한 비밀번호를 본다 — 설치 때 권한으로 드러낸다). 없으면 거절하지 않고 앱 칸으로 연다.
+- 자리는 `plugin.json` 과 같은 폴더의 `settings.html` 하나다(하위 폴더 · 다른 이름은 보지 않는다).
+- 패널과 같은 격리 iframe 이다(바깥 요청 막힘). 통로도 같은 모양(`parent.postMessage({ litecode: 1, id, method, params }, '*')` → `{ litecode: 1, id, ok, result | error }`)이지만 **부를 수 있는 것은 아래 셋뿐**이고 나머지는 `method-unknown` 이다 — `service.call` · `storage.*` 같은 패널 메서드는 여기서 안 된다.
+
+| 방향 | 이름 | 내용 |
+|---|---|---|
+| 앱 → 페이지 (소식) | `settings.init` | `{ values, saved, canCheck, theme, locale }` — 페이지가 뜬 뒤 한 번, 다른 프로젝트 값을 가져오면 다시. `values` 는 지금 값(secret 은 이 창에서 페이지가 보낸 값만 — 저장된 비밀번호는 오지 않는다), `saved` 는 값이 저장된 secret 키 |
+| 페이지 → 앱 | `settings.change` | `{ values }` — 입력 값 전체. 앱이 받아 두었다가 [설치] · [저장] 때 넘긴다. 처음 값(예: 브라우저 Chrome)은 init 을 받은 뒤 바로 한 번 보내면 된다 |
+| 페이지 → 앱 | `settings.check` | `{ values }` → `{ text, isError }` — `settingsCheck` 도구로 확인한 한 줄. `canCheck` 가 false 면(설치 전 · `settingsCheck` 없음) `check-unavailable` |
+| 페이지 → 앱 | `settings.resize` | `{ height }` — 대화상자가 그 높이로 늘어난다(창 높이의 70% 를 넘으면 페이지 안에서 스크롤) |
+
+- **비밀번호** — 저장된 값은 페이지로 가지 않는다. `saved` 에 있는 칸은 「저장됨 — 비워 두면 그대로」처럼 안내하고, 빈 글로 보내면 앱이 저장된 값을 그대로 둔다. 넣으면 바뀐다.
+- **[연결 확인]** — 설치 전에는 서비스가 안 떠 있어 확인할 수 없다(`canCheck` false). 페이지는 그때 단추를 숨긴다. 페이지를 쓰면 앱의 [연결 확인] 단추는 그리지 않는다.
+- **못 읽으면 앱 칸으로** — 파일이 없으면 처음부터 앱 칸이고, 있는데 읽지 못하면 대화상자가 한 줄 안내와 함께 앱이 그린 칸으로 바꾼다. 그래서 `settings` 의 `label` · 순서도 알아보기 쉽게 둔다.
+- 안내 줄은 「이 PC 에만 둔다」 한 줄만 남는다. 어느 프로젝트 값인지 같은 설명은 페이지가 필요하면 그린다.
+
+최소 예제:
+
+```html
+<input id="baseUrl"> <input id="password" type="password"> <button id="check" hidden>연결 확인</button> <span id="result"></span>
+<script>
+  let seq = 0
+  const call = (method, params) => new Promise((resolve) => {
+    const id = ++seq
+    addEventListener('message', function on(e) { if (e.data?.id === id) { removeEventListener('message', on); resolve(e.data) } })
+    parent.postMessage({ litecode: 1, id, method, params }, '*')
+  })
+  const values = () => ({ baseUrl: baseUrl.value, password: password.value })
+  addEventListener('message', (e) => {
+    if (e.data?.event !== 'settings.init') return
+    const { values: v, saved, canCheck } = e.data.data
+    baseUrl.value = v.baseUrl
+    password.placeholder = saved.includes('password') ? '저장됨 — 비워 두면 그대로' : ''
+    check.hidden = !canCheck
+    call('settings.change', { values: values() })
+  })
+  addEventListener('input', () => call('settings.change', { values: values() }))
+  check.onclick = async () => { const r = await call('settings.check', { values: values() }); result.textContent = r.ok ? r.result.text : r.error }
+  new ResizeObserver(() => call('settings.resize', { height: document.documentElement.scrollHeight })).observe(document.body)
+</script>
+```
+
 ## 프로젝트 자원은 projectOn · ctx.effect 로 되돌린다
 
 - `projectOn(directory)`: 그 프로젝트에서 서비스가 **켜졌을 때** 불린다(`scope: "app"` 서비스에는 불리지 않는다). 돌려준 함수를 프로젝트가 꺼질 때, 서비스가 내려갈 때 부른다. 타이머·감시·연결은 여기서 잡고 그 함수로 놓는다.

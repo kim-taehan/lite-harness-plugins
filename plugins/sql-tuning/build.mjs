@@ -3,7 +3,7 @@
 // --standard: 사내 SQL 개발 표준(md)을 스킬의 references/sql-standard.md 로 넣는다 — 우리는 표준을 정하지 않고 받은 문서를 그대로 싣는다
 // MCP 서버(server/index.ts)를 드라이버(oracledb thin)째 server/sql-tuning.mjs 한 파일로 묶는다 — 서비스(service.mjs)가 host.mcp.register 로
 // 등록하면 앱이 그 파일을 Node 로 띄우므로 PC 에 Node · npm 이 없어도 된다. 서비스(service/index.mjs)는 service.mjs 한 파일로 묶는다(cordis 를 가져오지 않는다).
-// zip 에는 plugin.json · index.html(패널) · service.mjs · server/ · skills/
+// zip 에는 plugin.json · index.html(패널) · settings.html · settings-url.js(설정 화면) · service.mjs · server/ · skills/
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -40,7 +40,7 @@ await build({
   target: 'node20',
   logLevel: 'warning',
 })
-for (const name of ['plugin.json', 'index.html', 'skills']) cpSync(path.join(here, name), path.join(stage, name), { recursive: true })
+for (const name of ['plugin.json', 'index.html', 'settings.html', 'settings-url.js', 'skills']) cpSync(path.join(here, name), path.join(stage, name), { recursive: true })
 if (standard) cpSync(standard, path.join(stage, 'skills/sql-tuning/references/sql-standard.md'))
 const out = path.join(root, 'build', process.argv.includes('--dir') ? 'sql-tuning' : 'sql-tuning.zip')
 mkdirSync(path.dirname(out), { recursive: true })

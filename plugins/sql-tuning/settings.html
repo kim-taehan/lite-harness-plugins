@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL 튜닝 연결 정보</title>
+<style>
+/* SQL 튜닝 연결 정보 — 앱의 설정 대화상자 안(설치 2단계 · [고치기])에 들어가는 칸 부분만. 제목 · 안내 줄 · [취소]/[저장] 은 앱이 그린다.
+   시안 docs/superpowers/mockups/2026-12-16-sql-tuning-settings.html. 바탕은 투명 — 대화상자 면을 그대로 쓴다 */
+:root{--well:#f5f6f9;--field:#ffffff;--rule:rgba(20,28,46,.10);--rule-strong:rgba(20,28,46,.18);--ink:#141a29;--ink-2:#566077;--ink-3:#8a93a6;--probe:#2d4fd6;--probe-ring:rgba(45,79,214,.28);--pass:#167a3f;--pass-wash:#e4f5ea;--bad:#c0332b;--bad-wash:#fdecea;--ease:cubic-bezier(.23,1,.32,1);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color-scheme:light}
+:root[data-theme=dark]{--well:#1b2130;--field:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-ring:rgba(143,164,255,.35);--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-font-smoothing:antialiased;background:transparent}
+body{margin:0;padding:2px;background:transparent;color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;word-break:keep-all}
+button,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+.pg{display:grid;gap:16px}
+
+/* 두 갈래 선택 — 선택지마다 그 방식의 폼을 줄인 그림 */
+.way{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;border-radius:12px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule)}
+.way button{display:flex;align-items:center;gap:11px;min-height:48px;padding:7px 12px 7px 9px;border:0;border-radius:9px;background:none;text-align:left;cursor:pointer;color:var(--ink-2);transition:background-color .15s,box-shadow .15s,transform .12s var(--ease),color .15s}
+.way button:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.way button:active{transform:scale(.985)}
+.way button:focus-visible{outline:2px solid var(--probe);outline-offset:1px}
+.way button[aria-checked=true]{background:var(--field);color:var(--ink);box-shadow:0 0 0 1px var(--rule-strong)}
+.way svg{flex:none;width:38px;height:26px;border-radius:5px;background:var(--field);box-shadow:0 0 0 1px var(--rule);color:var(--ink-3)}
+.way button[aria-checked=true] svg{color:var(--ink);background:var(--well)}
+.way .t{display:grid;min-width:0}
+.way .t b{font-size:13px;font-weight:650;line-height:1.35}
+.way .t small{font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.way .t small code{font-family:var(--mono);font-size:11px}
+
+/* 칸 — 한 줄 = 한 뜻(어디로 · 누구로), 세 칸씩 */
+.rows{display:grid;gap:12px}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.f{display:grid;gap:5px;min-width:0}
+.f label{font-size:12px;color:var(--ink-2);line-height:1.3}
+.f label i{font-style:normal;color:var(--ink-3)}
+.in{width:100%;height:34px;padding:0 11px;border:0;border-radius:9px;background:var(--field);color:var(--ink);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:13px;transition:box-shadow .12s}
+.in::placeholder{color:var(--ink-3)}
+.in:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 30%,transparent)}
+.in:focus{outline:0;box-shadow:inset 0 0 0 1px var(--probe),0 0 0 3px var(--probe-ring)}
+.in.mono{font-family:var(--mono);font-size:12.5px;letter-spacing:-.01em}
+.in[aria-invalid=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 70%,transparent)}
+.in[aria-invalid=true]:focus{box-shadow:inset 0 0 0 1px var(--bad),0 0 0 3px color-mix(in srgb,var(--bad) 22%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.sep{height:1px;background:var(--rule);margin:2px 0}
+
+/* URL 해석 결과 — 칸 모드와 같은 세 칸으로 나눠 보인다 */
+.parse{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:-4px;min-height:30px;align-items:center}
+.parse .slot{display:flex;gap:7px;min-width:0;height:30px;align-items:center;padding:0 11px;border-radius:8px;border:1px dashed var(--rule-strong);font-size:12px;color:var(--ink-3)}
+.parse .slot span{flex:none}
+.parse .slot code{font-family:var(--mono);font-size:12px;color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-variant-numeric:tabular-nums}
+.parse .slot code.none{color:var(--ink-3);font-weight:400}
+.parse .slot code.dflt{color:var(--ink-2);font-weight:400}
+.parse.ok .slot{border:1px solid color-mix(in srgb,var(--pass) 30%,transparent);background:color-mix(in srgb,var(--pass) 6%,transparent)}
+.parse.ok .slot span{color:var(--pass);font-weight:600}
+.parse.ok .slot span::before{content:"✓ "}
+.err{display:flex;align-items:flex-start;gap:8px;margin-top:-4px;padding:7px 8px 7px 11px;border-radius:8px;background:var(--bad-wash);color:var(--bad);font-size:12.5px;line-height:1.5;text-wrap:pretty}
+.err svg{flex:none;margin-top:3px}
+.err p{margin:0;flex:1;min-width:0}
+.err .go{flex:none;align-self:center;height:28px;padding:0 9px;border:0;border-radius:6px;background:none;color:var(--bad);font-size:12px;font-weight:650;cursor:pointer;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
+.err .go:hover{background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.err .go:focus-visible{outline:2px solid var(--probe);outline-offset:1px}
+
+/* 연결 확인 */
+.chk{display:flex;align-items:flex-start;gap:8px 12px;flex-wrap:wrap;padding-top:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 13px;border:0;border-radius:9px;background:var(--field);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:transform .12s var(--ease),background-color .15s}
+.btn:hover{background:var(--well)}
+.btn:active{transform:scale(.97)}
+.btn:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none;background:var(--field)}
+.res{display:flex;align-items:center;gap:7px;min-width:0;min-height:34px;flex:1 1 220px;font-size:12.5px;color:var(--ink-2)}
+.res p{margin:0;min-width:0;text-wrap:pretty;overflow-wrap:anywhere}
+.res .dot{flex:none;width:8px;height:8px;border-radius:50%}
+.res.ok .dot{background:var(--pass);box-shadow:0 0 0 3px var(--pass-wash)}
+.res.ok b{color:var(--pass);font-weight:650}
+.res.bad{align-items:flex-start;padding-top:7px}
+.res.bad b{color:var(--bad);font-weight:650}
+.res.bad .dot{background:var(--bad);box-shadow:0 0 0 3px var(--bad-wash);margin-top:6px}
+.spin{flex:none;width:12px;height:12px;border-radius:50%;border:1.5px solid var(--rule-strong);border-top-color:var(--ink-2);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 좁은 폭 — 한 줄 한 칸, 해석 결과는 한 줄 띠 */
+@media (max-width:460px){
+  .g3{grid-template-columns:minmax(0,1fr)}
+  .parse{display:flex;flex-wrap:wrap;gap:2px 14px;padding:5px 11px;border-radius:8px;border:1px dashed var(--rule-strong)}
+  .parse.ok{border:1px solid color-mix(in srgb,var(--pass) 30%,transparent);background:color-mix(in srgb,var(--pass) 6%,transparent)}
+  .parse .slot,.parse.ok .slot{border:0;background:none;padding:0;height:22px}
+  .way .t small{display:none}
+  .way button{min-height:44px;gap:9px}
+  .way svg{width:32px;height:22px}
+}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="pg">
+  <div class="way" role="radiogroup" aria-label="연결 정보를 넣는 방식">
+    <button type="button" role="radio" data-way="fields" aria-checked="true" tabindex="0">
+      <svg viewBox="0 0 38 26" aria-hidden="true" fill="none"><g stroke="currentColor" stroke-width="1.2"><rect x="5" y="5.5" width="8" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><rect x="15" y="5.5" width="8" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><rect x="25" y="5.5" width="8" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><rect x="5" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="15" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="25" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/></g></svg>
+      <span class="t"><b>칸마다 입력</b><small>호스트 · 포트 · 서비스를 따로</small></span>
+    </button>
+    <button type="button" role="radio" data-way="url" aria-checked="false" tabindex="-1">
+      <svg viewBox="0 0 38 26" aria-hidden="true" fill="none"><g stroke="currentColor" stroke-width="1.2"><rect x="5" y="5.5" width="28" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><path d="M8 8.5h6M16 8.5h2M20 8.5h9" stroke-linecap="round" stroke-width="1.4"/><rect x="5" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="15" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="25" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/></g></svg>
+      <span class="t"><b>URL 한 줄</b><small><code>jdbc:oracle:thin:@…</code> 붙여 넣기</small></span>
+    </button>
+  </div>
+
+  <div class="g3" id="where-fields">
+    <div class="f"><label for="host">호스트<i> · 필수</i></label><input id="host" class="in" data-key="host" autocomplete="off" spellcheck="false" required></div>
+    <div class="f"><label for="port">포트</label><input id="port" class="in num" data-key="port" placeholder="1521" inputmode="numeric" autocomplete="off" spellcheck="false"></div>
+    <div class="f"><label for="service">서비스 이름<i> · 필수</i></label><input id="service" class="in" data-key="service" placeholder="FREEPDB1" autocomplete="off" spellcheck="false" required></div>
+  </div>
+
+  <div class="rows" id="where-url" hidden>
+    <div class="f">
+      <label for="url">접속 URL<i> · 필수</i></label>
+      <input id="url" class="in mono" placeholder="jdbc:oracle:thin:@호스트:1521/서비스" autocomplete="off" spellcheck="false" aria-invalid="false" aria-describedby="url-result">
+    </div>
+    <div class="parse" id="url-result" aria-live="polite">
+      <span class="sr" id="parse-sr"></span>
+      <div class="slot"><span>호스트</span><code id="slot-host" class="none">—</code></div>
+      <div class="slot"><span>포트</span><code id="slot-port" class="none">—</code></div>
+      <div class="slot"><span>서비스</span><code id="slot-service" class="none">—</code></div>
+    </div>
+    <div class="err" id="url-error" role="alert" hidden>
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.2 4.2l3.6 3.6M7.8 4.2L4.2 7.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+      <p id="url-error-text"></p>
+      <button type="button" class="go" id="to-fields">칸마다 입력으로</button>
+    </div>
+  </div>
+
+  <div class="g3">
+    <div class="f"><label for="user">아이디<i> · 필수</i></label><input id="user" class="in" data-key="user" autocomplete="off" spellcheck="false" required></div>
+    <div class="f"><label for="password">비밀번호</label><input id="password" class="in" data-key="password" type="password" autocomplete="new-password"></div>
+    <div class="f"><label for="schema">스키마</label><input id="schema" class="in" data-key="schema" placeholder="비우면 아이디와 같음" autocomplete="off" spellcheck="false"></div>
+  </div>
+
+  <div id="check-area" hidden>
+    <div class="sep"></div>
+    <div class="chk">
+      <button type="button" class="btn" id="check">연결 확인</button>
+      <div class="res" id="check-result" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
+
+<script src="settings-url.js"></script>
+<script>
+// 앱 ↔ 페이지 통로(desktop #2835): 앱 → settings.init { values, saved, canCheck, theme }, 페이지 → settings.change { values } · settings.check { values } · settings.resize { height }.
+// 저장 · 필수 검사 · 비밀번호 암호화는 앱이 한다. 페이지는 선언한 여섯 칸의 글 값만 보낸다 — URL 은 칸으로 나눠 보내고 따로 두지 않는다.
+// 비밀번호는 이 창에서 넣은 것만 보낸다(빈 글이면 앱이 저장된 값을 그대로 둔다). 저장된 비밀번호는 앱이 보내 주지 않는다.
+;(() => {
+  const { parseOracleUrl, urlFromFields } = window.SqlTuningUrl
+  const KEYS = ['host', 'port', 'service', 'user', 'password', 'schema']
+  const REASON = {
+    sid: ['SID 형식은 아직 지원하지 않습니다 — 칸마다 입력으로 서비스 이름을 넣어 주세요.', true],
+    descriptor: ['TNS 기술자 (DESCRIPTION=…) 는 아직 읽지 못합니다 — 칸마다 입력으로 호스트 · 포트 · 서비스 이름을 넣어 주세요.', true],
+    invalid: ['주소를 읽지 못했습니다 — 호스트:포트/서비스 꼴인지 확인해 주세요. 예: jdbc:oracle:thin:@localhost:1521/FREEPDB1', false],
+  }
+  const $ = (id) => document.getElementById(id)
+  const input = Object.fromEntries(KEYS.map((key) => [key, $(key)]))
+  const state = { way: 'fields', values: Object.fromEntries(KEYS.map((key) => [key, ''])), canCheck: false, checking: false }
+
+  let seq = 0
+  const call = (method, params) =>
+    new Promise((resolve) => {
+      const id = ++seq
+      addEventListener('message', function reply(event) {
+        if (event.data?.litecode !== 1 || event.data.id !== id) return
+        removeEventListener('message', reply)
+        resolve(event.data)
+      })
+      parent.postMessage({ litecode: 1, id, method, params }, '*')
+    })
+  const sendValues = () => call('settings.change', { values: { ...state.values } })
+
+  // --- 방식 ---
+  const pickWay = (way, focus) => {
+    if (state.way === way) return
+    state.way = way
+    for (const button of document.querySelectorAll('[data-way]')) {
+      const on = button.dataset.way === way
+      button.setAttribute('aria-checked', String(on))
+      button.tabIndex = on ? 0 : -1
+      if (on && focus) button.focus()
+    }
+    $('where-fields').hidden = way !== 'fields'
+    $('where-url').hidden = way !== 'url'
+    if (way === 'url') {
+      $('url').value = urlFromFields(state.values)
+      showParse(parseOracleUrl($('url').value))
+    } else {
+      for (const key of ['host', 'port', 'service']) input[key].value = state.values[key]
+    }
+    clearCheck()
+  }
+  for (const button of document.querySelectorAll('[data-way]')) {
+    button.addEventListener('click', () => pickWay(button.dataset.way, true))
+    button.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+      event.preventDefault()
+      pickWay(state.way === 'url' ? 'fields' : 'url', true)
+    })
+  }
+  $('to-fields').addEventListener('click', () => pickWay('fields', true))
+
+  // --- 칸 ---
+  for (const key of KEYS) {
+    input[key].addEventListener('input', () => {
+      state.values[key] = input[key].value
+      clearCheck()
+      sendValues()
+    })
+  }
+
+  // --- URL 한 줄 ---
+  const slot = (key, value, fallback) => {
+    const code = $(`slot-${key}`)
+    code.textContent = value || (fallback ? `${fallback} (기본)` : '—')
+    code.className = value ? '' : fallback ? 'dflt' : 'none'
+  }
+  /** 해석 결과를 보인다 — 실패면 칸은 그대로 두고 오류 한 줄 */
+  const showParse = (result) => {
+    const bad = !result.ok && result.reason !== 'empty'
+    $('url').setAttribute('aria-invalid', String(bad))
+    $('url-result').hidden = bad
+    $('url-error').hidden = !bad
+    $('url-result').classList.toggle('ok', result.ok)
+    $('parse-sr').textContent = result.ok ? '해석했습니다:' : '아직 해석할 주소가 없습니다'
+    slot('host', result.ok && result.host)
+    slot('port', result.ok && result.port, result.ok && !result.port ? '1521' : undefined)
+    slot('service', result.ok && result.service)
+    if (bad) {
+      const [text, offerFields] = REASON[result.reason]
+      $('url-error-text').textContent = text
+      $('to-fields').hidden = !offerFields
+    }
+    updateCheck()
+  }
+  $('url').addEventListener('input', () => {
+    const result = parseOracleUrl($('url').value)
+    if (result.ok) {
+      state.values.host = result.host
+      state.values.port = result.port ?? ''
+      state.values.service = result.service
+      // 주소에 든 계정은 칸으로 옮기고 주소 칸에서는 지운다 — 비밀번호가 화면에 남지 않게
+      if (result.user) input.user.value = state.values.user = result.user
+      if (result.password) input.password.value = state.values.password = result.password
+      if (result.cleaned !== $('url').value.trim()) $('url').value = result.cleaned
+      sendValues()
+    }
+    clearCheck()
+    showParse(result)
+  })
+
+  // --- 연결 확인 ---
+  const missingText = () => {
+    if (state.way === 'url' && !parseOracleUrl($('url').value).ok) return 'URL 을 읽으면 확인할 수 있습니다'
+    if (!state.values.host.trim() || !state.values.service.trim() || !state.values.user.trim()) return '필수 칸을 채우면 확인할 수 있습니다'
+    return ''
+  }
+  const result = (kind, ...nodes) => {
+    const box = $('check-result')
+    box.className = `res ${kind}`
+    box.setAttribute('role', kind === 'bad' ? 'alert' : 'status')
+    box.replaceChildren(...nodes)
+  }
+  const dot = () => Object.assign(document.createElement('span'), { className: 'dot' })
+  /** 서버 한 줄 "연결됨 — Oracle …" · "연결 실패 — …" 의 앞말을 굵게 */
+  const sentence = (text) => {
+    const p = document.createElement('p')
+    const cut = text.indexOf(' — ')
+    const head = document.createElement('b')
+    head.textContent = cut === -1 ? text : text.slice(0, cut)
+    p.append(head, cut === -1 ? '' : text.slice(cut))
+    return p
+  }
+  function updateCheck() {
+    $('check-area').hidden = !state.canCheck
+    if (!state.canCheck || state.checking) return
+    const missing = missingText()
+    $('check').disabled = Boolean(missing)
+    if (missing) result('', missing)
+  }
+  function clearCheck() {
+    if (state.checking) return
+    result('')
+    updateCheck()
+  }
+  $('check').addEventListener('click', async () => {
+    state.checking = true
+    $('check').disabled = true
+    result('', Object.assign(document.createElement('span'), { className: 'spin' }), '연결해 보는 중…')
+    const reply = await call('settings.check', { values: { ...state.values } })
+    state.checking = false
+    $('check').disabled = false
+    if (reply.ok && reply.result && typeof reply.result.text === 'string') result(reply.result.isError ? 'bad' : 'ok', dot(), sentence(reply.result.text))
+    else result('bad', dot(), sentence(`연결을 확인하지 못했습니다 — ${reply.error === 'check-unavailable' ? '설치한 뒤 다시 눌러 주세요.' : reply.error ?? '알 수 없는 오류'}`))
+  })
+
+  // --- 앱 소식 ---
+  addEventListener('message', (event) => {
+    if (event.data?.litecode !== 1 || event.data.event !== 'settings.init') return
+    const { values = {}, saved = [], canCheck = false, theme } = event.data.data ?? {}
+    document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light'
+    for (const key of KEYS) input[key].value = state.values[key] = typeof values[key] === 'string' ? values[key] : ''
+    input.password.placeholder = saved.includes('password') ? '저장됨 — 비워 두면 그대로' : ''
+    state.canCheck = canCheck === true
+    if (state.way === 'url') {
+      $('url').value = urlFromFields(state.values)
+      showParse(parseOracleUrl($('url').value))
+    }
+    clearCheck()
+    sendValues()
+  })
+
+  new ResizeObserver(() => call('settings.resize', { height: document.documentElement.scrollHeight })).observe(document.body)
+})()
+</script>
+</body>
+</html>
