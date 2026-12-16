@@ -4,6 +4,7 @@
   "ja-pack": "unlisted",
   "java-lsp": "unlisted",
   "kotlin-grammar": "unlisted",
+  "pims-api": "dev-tool",
   "risene-pet": "game",
   "rust-grammar": "unlisted",
   "service-example": "unlisted",
@@ -13,5 +14,6 @@
   "token-pet": "game",
   "ui-test": "dev-tool",
   "vi-pack": "unlisted",
+  "voice-input": "unlisted",
   "zh-cn-pack": "locale"
 }

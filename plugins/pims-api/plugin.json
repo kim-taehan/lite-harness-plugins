@@ -1,0 +1,17 @@
+{
+  "id": "pims-api",
+  "name": "pims API 시험",
+  "description": "앱의 SSO 로그인으로 pims 개발 서버 API 를 GET 해서 결과를 보여 주는 시험용 패널입니다",
+  "version": "0.2.1",
+  "entry": "index.html",
+  "scope": "app",
+  "permissions": [
+    "service",
+    "network",
+    "identity"
+  ],
+  "service": {
+    "main": "service.mjs",
+    "api": 1
+  }
+}

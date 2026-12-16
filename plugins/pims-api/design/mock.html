@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pims API 시험 — 시안</title>
+<style>
+/* 시안 — zip 에 들어가지 않는다. 토큰은 .interface-design/system.md 그대로. 다크는 값만 바꾼다
+   (.dark 는 시안 도구의 강제 전환용 복사본 — 구현에는 @media 만 둔다) */
+:root{--paper:#eef0f4;--sheet:#ffffff;--well:#f5f6f9;--rule:rgba(20,28,46,.10);--rule-strong:rgba(20,28,46,.18);--ink:#141a29;--ink-2:#566077;--ink-3:#8a93a6;--probe:#2d4fd6;--probe-wash:#eef1fd;--probe-ring:rgba(45,79,214,.28);--pass:#167a3f;--pass-wash:#e4f5ea;--bad:#c0332b;--bad-wash:#fdecea;--warn:#8a5200;--warn-wash:#fff6e8;--ease:cubic-bezier(.23,1,.32,1);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--probe-ring:rgba(143,164,255,.35);--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;--warn:#f0a53a;--warn-wash:rgba(240,165,58,.14);color-scheme:dark}}
+:root.dark{--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--probe-ring:rgba(143,164,255,.35);--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;--warn:#f0a53a;--warn-wash:rgba(240,165,58,.14);color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-font-smoothing:antialiased}
+/* 바탕 · 글자색을 body 에 직접 — 비워 두면 다크 앱에서 흰 바탕이 남는다 */
+body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;font-variant-numeric:tabular-nums;word-break:keep-all}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
+code{font-family:var(--mono);font-size:11.5px}
+
+/* ── 시안 도구 (패널 아님) ── */
+.mock{padding:12px 16px;border-bottom:1px dashed var(--rule-strong);display:grid;gap:8px;font-size:12px;color:var(--ink-2)}
+.mock .g{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.mock .g>span{font-weight:600;letter-spacing:.06em;color:var(--ink-3);margin-right:4px;font-size:11px}
+.mock button{height:26px;padding:0 9px;border:0;border-radius:6px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);font-size:12px}
+.mock button[aria-pressed=true]{background:var(--ink);color:var(--paper);box-shadow:none}
+.stage{display:flex;justify-content:center;padding:16px 0 40px}
+.frame{width:var(--w,520px);max-width:100%;background:var(--paper);box-shadow:0 0 0 1px var(--rule-strong)}
+body.bare .mock{display:none}
+body.bare .stage{padding:0}
+body.bare .frame{width:100%;box-shadow:none}
+
+/* ── 패널 ── */
+main{display:flex;flex-direction:column;gap:14px;padding:16px;min-width:0}
+.top h1{margin:0;font-size:19px;line-height:1.25;font-weight:700;letter-spacing:-.018em;text-wrap:balance}
+.top p{margin:4px 0 0;font-size:12.5px;color:var(--ink-2);text-wrap:balance}
+
+.card{background:var(--sheet);border-radius:12px;box-shadow:0 0 0 1px var(--rule);padding:14px 14px 4px;min-width:0}
+
+/* 서명: 토큰 길 — 로그인 → 요청 → 응답을 세로 줄로 잇고, 끊긴 마디에서 줄이 점선이 된다 */
+.route{list-style:none;margin:0;padding:0}
+.node{position:relative;display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:12px;padding-bottom:18px}
+.node::before{content:"";position:absolute;left:5.5px;top:19px;bottom:3px;border-left:1px solid var(--rule-strong)}
+.node:last-child{padding-bottom:10px}
+#nSso{padding-bottom:14px}
+.node:last-child::before{display:none}
+.node.cut::before{border-left:1.5px dashed var(--cut,var(--bad));left:5px}
+.node.cut.w::before{--cut:var(--warn)}
+.node.cut.off::before{--cut:var(--ink-3)}
+.pin{margin-top:4px;width:12px;height:12px;border-radius:50%;background:var(--sheet);box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.pin.ok{background:var(--pass);box-shadow:0 0 0 3px var(--pass-wash)}
+.pin.warn{background:var(--warn);box-shadow:0 0 0 3px var(--warn-wash)}
+.pin.bad{background:var(--bad);box-shadow:0 0 0 3px var(--bad-wash)}
+.pin.idle{box-shadow:inset 0 0 0 1.5px var(--rule-strong)}
+.pin.run{background:none;box-shadow:none;border:2px solid var(--rule-strong);border-top-color:var(--probe);animation:spin .8s linear infinite}
+.nb{min-width:0;display:grid;gap:8px}
+.lh{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3);line-height:20px}
+.lh code{letter-spacing:0;font-weight:500;color:var(--ink-2);overflow-wrap:anywhere}
+.lh .fx{letter-spacing:0;font-weight:500}
+
+/* 로그인 마디 */
+.sso{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;letter-spacing:0;font-size:12.5px;font-weight:400;min-width:0}
+.sso b{font-weight:650;color:var(--ink)}
+.sso b.warn{color:var(--warn)} .sso b.bad{color:var(--bad)}
+.sso span{color:var(--ink-3)}
+
+/* 요청 줄 — 입력칸은 줄어들고 단추는 줄지 않는다(320px 에서도 [호출] 이 잘리지 않게) */
+.reqline{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.reqline .field{flex:1 1 160px}
+.btns{flex:none;display:flex;gap:6px;margin-left:auto}
+.field{display:flex;align-items:center;min-width:0;height:40px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);transition:box-shadow .15s}
+.field:focus-within{box-shadow:inset 0 0 0 1.5px var(--probe),0 0 0 3px var(--probe-wash)}
+.origin{display:flex;margin-top:-8px;min-width:0}
+.origin code{font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.seg{flex:none;display:inline-flex;height:40px;padding:3px;gap:2px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule)}
+.seg button{height:34px;min-width:44px;padding:0 9px;border:0;border-radius:6px;background:none;font:700 11.5px var(--mono);letter-spacing:.03em;color:var(--ink-3);transition:background-color .15s,color .15s,transform .12s var(--ease)}
+.seg button:hover{color:var(--ink)}
+.seg button:active{transform:scale(.97)}
+.seg button[aria-checked=true]{background:var(--sheet);color:var(--ink);box-shadow:0 0 0 1px var(--rule-strong)}
+.seg button:disabled{opacity:.45;cursor:not-allowed}
+.bodybox{display:grid;gap:4px;min-width:0}
+.bodybox .lh{line-height:18px}
+.bodybox .fx{font-size:11.5px;color:var(--ink-3)}
+textarea{display:block;width:100%;min-width:0;min-height:calc(4 * 1.6em + 20px);max-height:calc(8 * 1.6em + 20px);height:calc(5 * 1.6em + 20px);resize:vertical;padding:10px 12px;border:0;border-radius:8px;background:var(--well);color:var(--ink);box-shadow:inset 0 0 0 1px var(--rule);font:500 12px/1.6 var(--mono);tab-size:2;transition:box-shadow .15s}
+textarea:focus{outline:0;box-shadow:inset 0 0 0 1.5px var(--probe),0 0 0 3px var(--probe-wash)}
+textarea[aria-invalid=true]{box-shadow:inset 0 0 0 1.5px var(--bad)}
+textarea[aria-invalid=true]:focus{box-shadow:inset 0 0 0 1.5px var(--bad),0 0 0 3px var(--bad-wash)}
+textarea[readonly]{color:var(--ink-2)}
+.fielderr{margin:0;font-size:12px;color:var(--bad);text-wrap:pretty;overflow-wrap:anywhere}
+.fielderr b{font-weight:650}
+.field input{flex:1;min-width:0;height:100%;border:0;background:none;padding:0 12px;font:500 12.5px var(--mono);color:var(--ink)}
+.field input:focus-visible{outline:0}
+.field input[readonly]{color:var(--ink-2)}
+.reqline .btn{height:40px;padding:0 16px;font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:-2px}
+.chips button{height:28px;padding:0 10px;border:0;border-radius:99px;background:none;box-shadow:inset 0 0 0 1px var(--rule-strong);font:500 11.5px var(--mono);color:var(--ink-2);white-space:nowrap;transition:transform .12s var(--ease),background-color .15s,color .15s}
+.chips button:hover{background:var(--well);color:var(--ink)}
+.chips button:active{transform:scale(.97)}
+.chips button[aria-pressed=true]{background:var(--probe-wash);color:var(--probe);box-shadow:inset 0 0 0 1px var(--probe-ring)}
+.chips button:disabled{opacity:.45;cursor:not-allowed}
+
+/* 응답 마디 — 이 화면의 주인공 */
+.stat{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:-4px}
+.code{font:700 26px/1.1 var(--mono);letter-spacing:-.02em}
+.code.s2{color:var(--pass)} .code.s4{color:var(--warn)} .code.s5{color:var(--bad)}
+.reason{font-size:13.5px;font-weight:650}
+.meta{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.stat .btn{margin-left:auto;align-self:center}
+.hint{margin:0;font-size:12.5px;color:var(--ink-2);text-wrap:pretty}
+.hint b{color:var(--ink);font-weight:650}
+pre.json{margin:0;padding:10px 12px;max-height:min(52vh,420px);overflow:auto;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;color:var(--ink)}
+pre.json .k{color:var(--ink-2)} pre.json .p{color:var(--ink-3)}
+.wait{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:-4px 0 0;font-size:12.5px;color:var(--ink-2)}
+.wait code{color:var(--ink);overflow-wrap:anywhere}
+.wait .meta{margin-left:auto}
+.none{margin:-4px 0 0;display:grid;gap:2px}
+.none b{font-size:13.5px;font-weight:650;color:var(--ink-2)}
+.none span{font-size:12.5px;color:var(--ink-3);text-wrap:pretty}
+
+/* 안내 상자 — 앱이 돌려준 오류(보내지 못함) */
+.box{margin:-4px 0 0;padding:12px;border-radius:8px;display:grid;gap:6px;font-size:12.5px;background:var(--well)}
+.box.bad{background:var(--bad-wash)} .box.warn{background:var(--warn-wash)} .box.tip{background:var(--probe-wash);box-shadow:inset 0 0 0 1px var(--probe-ring)}
+.box .h{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 8px}
+.box b{font-size:13.5px;font-weight:650}
+.box.bad b{color:var(--bad)} .box.warn b{color:var(--warn)} .box.tip b{color:var(--probe)}
+.box .h code{color:var(--ink-3);font-size:11px}
+.box p{margin:0;color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}
+.box .acts{display:flex;gap:6px;margin-top:2px}
+
+/* 기록 — 흐름(401 → 다시 로그인 → 200)을 한눈에. 낮춘다 */
+.log{display:grid;padding:0 2px}
+.log .lh{padding-bottom:2px}
+.log ol{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:auto 34px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--rule);font-size:12px;color:var(--ink-2)}
+.log .tm{color:var(--ink-3)}
+.log .c{font:700 12px var(--mono)}
+.log .c.s2{color:var(--pass)} .log .c.s4{color:var(--warn)} .log .c.s5,.log .c.x{color:var(--bad)}
+.log .pt{font-family:var(--mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.log .pt.ev{font-family:inherit;font-size:12px;color:var(--ink-2)}
+.log .ms{color:var(--ink-3);text-align:right}
+.log .emptylog{font-size:12px;color:var(--ink-3);padding:6px 0;border-top:1px solid var(--rule)}
+
+/* 단추 — system.md .btn */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 11px;border:0;border-radius:8px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:12.5px;font-weight:600;white-space:nowrap;transition:transform .12s var(--ease),background-color .15s,box-shadow .15s,filter .15s,color .15s}
+.btn:hover{background:var(--well)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn.primary{background:var(--probe);color:var(--sheet);box-shadow:none}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn.primary:disabled{filter:none}
+.btn.busy:disabled{opacity:.7}
+.btn.tint{background:var(--probe-wash);color:var(--probe);box-shadow:inset 0 0 0 1px var(--probe-ring)}
+.btn.tint:hover{box-shadow:inset 0 0 0 1px var(--probe)}
+.btn.ghost{background:none;box-shadow:none;color:var(--ink-2);font-weight:500}
+.btn.ghost:hover{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}
+.btn.sm{height:28px;padding:0 9px;font-size:12px}
+.btn.done{color:var(--pass)}
+.btn .sp{width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 35%,transparent);border-top-color:currentColor;animation:spin .8s linear infinite}
+svg.i{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* 좁으면(경로칸이 220px 밑으로 줄 폭) [메서드] … [호출][재인증] 한 줄, 경로는 아래 줄 전체 폭 — 단추도 경로도 잘리지 않게 */
+@media (max-width:560px){.reqline .field{order:3;flex-basis:100%}.reqline .seg{order:1}.reqline .btns{order:2}}
+@media (max-width:380px){.card{padding:12px 12px 4px}.field input{font-size:12px;padding:0 10px}.node{column-gap:10px}.reqline .btn{padding:0 14px}.origin code{font-size:11px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+</svg>
+
+<div class="mock" aria-label="시안 도구">
+  <div class="g" id="mStates"><span>상태</span></div>
+  <div class="g" id="mWidth"><span>폭</span></div>
+  <div class="g" id="mTheme"><span>테마</span></div>
+</div>
+
+<div class="stage"><div class="frame" id="frame">
+<main>
+  <header class="top">
+    <h1>pims API 시험</h1>
+    <p>앱의 SSO 로그인 토큰을 붙여 개발 서버 API 를 불러 봅니다.</p>
+  </header>
+
+  <section class="card" aria-label="요청 흐름">
+    <ol class="route">
+      <li class="node" id="nSso">
+        <span class="pin" id="pSso" aria-hidden="true"></span>
+        <div class="nb">
+          <div class="lh">로그인 <span class="sso" role="status"><b id="ssoT"></b><span id="ssoS"></span></span></div>
+        </div>
+      </li>
+      <li class="node" id="nReq">
+        <span class="pin" id="pReq" aria-hidden="true"></span>
+        <div class="nb">
+          <div class="lh">요청</div>
+          <div class="origin" title="대상 서버는 바꿀 수 없습니다"><code>https://npims-dev.skax.co.kr</code></div>
+          <div class="reqline">
+            <div class="seg" role="radiogroup" aria-label="메서드" id="method">
+              <button type="button" role="radio" data-m="GET">GET</button><button type="button" role="radio" data-m="POST">POST</button>
+            </div>
+            <div class="field"><input id="path" value="/api/common/users/info" aria-label="경로" spellcheck="false" autocomplete="off"></div>
+            <div class="btns">
+              <button type="button" class="btn primary" id="go">호출</button>
+              <button type="button" class="btn" id="ssoBtn" title="브라우저를 열어 SSO 로 다시 로그인합니다">재인증</button>
+            </div>
+          </div>
+          <div class="bodybox" id="bodybox" hidden>
+            <label class="lh" for="reqBody">본문 <span class="fx">JSON · 비우면 본문 없이 보냅니다</span></label>
+            <textarea id="reqBody" rows="5" spellcheck="false" aria-describedby="bodyErr"></textarea>
+            <p class="fielderr" id="bodyErr" role="alert" hidden></p>
+          </div>
+          <div class="chips" id="chips" aria-label="자주 쓰는 경로"></div>
+        </div>
+      </li>
+      <li class="node" id="nRes">
+        <span class="pin" id="pRes" aria-hidden="true"></span>
+        <div class="nb">
+          <div class="lh">응답</div>
+          <div id="res" aria-live="polite"></div>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="log" aria-label="기록">
+    <div class="lh">이번 기록</div>
+    <ol id="log"></ol>
+  </section>
+</main>
+</div></div>
+
+<script>
+// 시안 동작만 흉내 낸다. 구현은 service.call('get') 결과로 같은 상태를 그린다.
+const $ = (id) => document.getElementById(id)
+const ORIGIN = 'npims-dev.skax.co.kr'
+const PATHS = ['/api/common/users/info', '/api/common/users/projects', '/api/pms/v2/mywork/pages']
+const BODIES = {
+  '/api/common/users/info': { code: 200, data: { userId: '08368', userName: '김OO', systemAuthority: 'USER' }, message: 'OK' },
+  '/api/common/users/projects': { code: 200, data: [
+    { projectId: 'P2026-0141', projectName: 'AI 코드 어시스턴트 고도화', role: 'PL', startDate: '2026-03-02', endDate: '2026-12-31' },
+    { projectId: 'P2026-0098', projectName: '사내 문서 검색 개선', role: 'DEV', startDate: '2026-01-05', endDate: '2026-09-30' },
+    { projectId: 'P2025-0310', projectName: 'PIMS 차세대 전환', role: 'DEV', startDate: '2025-07-01', endDate: '2026-06-30' },
+    { projectId: 'P2025-0277', projectName: '보안 점검 자동화', role: 'REVIEWER', startDate: '2025-05-12', endDate: '2025-12-19' }
+  ], message: 'OK' },
+  '/api/pms/v2/mywork/pages': { code: 200, data: { page: 1, size: 20, total: 3, items: [
+    { workId: 31877, title: '스프린트 회고 정리', status: 'IN_PROGRESS', due: '2026-12-04' },
+    { workId: 31802, title: '배포 체크리스트 검토', status: 'TODO', due: '2026-12-08' },
+    { workId: 31790, title: 'API 응답 규격 문서화', status: 'DONE', due: '2026-11-28' }
+  ] }, message: 'OK' }
+}
+const SSO = {
+  ok:    { pin: 'ok',   t: '로그인됨', s: '08368' },
+  reauth:{ pin: 'warn', t: '재인증 필요', tc: 'warn', s: '토큰 만료' },
+  none:  { pin: 'idle', t: '로그인 안 됨', s: '' },
+  unk:   { pin: 'bad',  t: '확인 못 함', tc: 'bad', s: '로그인 서버 응답 없음' },
+  busy:  { pin: 'run',  t: '브라우저에서 로그인하세요…', s: '' }
+}
+const LOG_FLOW = [
+  ['14:02:11', 200, '/api/common/users/info', '182 ms'],
+  ['14:01:58', 'ev', '재인증 — 완료', ''],
+  ['14:01:32', 'x', 'sso-reauth-required', ''],
+  ['14:01:30', 401, '/api/common/users/info', '96 ms']
+]
+const STATES = {
+  idle:    { label: '1 처음', sso: 'ok', res: 'none', log: [] },
+  calling: { label: '2 부르는 중', sso: 'ok', res: 'wait', log: [] },
+  ok:      { label: '3 성공 200', sso: 'ok', res: { status: 200, path: '/api/common/users/info', ms: 182 }, log: LOG_FLOW },
+  e401:    { label: '4a 401', sso: 'ok', res: { status: 401, ms: 96, body: { code: 401, data: null, message: '인증 토큰이 유효하지 않습니다.' } }, log: [LOG_FLOW[3]] },
+  e500:    { label: '4b 500', sso: 'ok', res: { status: 500, ms: 1204, body: { code: 500, data: null, message: 'Internal Server Error', path: '/api/pms/v2/mywork/pages', trace: 'java.lang.NullPointerException: Cannot invoke "com.skax.pims.work.dto.PageReq.getSize()" because "req" is null at com.skax.pims.work.service.MyWorkService.pages(MyWorkService.java:88)' } }, log: [['13:58:40', 500, '/api/pms/v2/mywork/pages', '1204 ms']] },
+  none:    { label: '5 로그인 안 됨', sso: 'none', cut: ['nSso', 'off'], res: { box: 'tip', code: 'sso-not-logged-in', t: '앱에 SSO 로그인이 안 돼 있습니다', p: '앱 설정에서 SSO 로그인을 한 뒤 다시 호출하세요.', act: '설정 열기' }, log: [['14:05:02', 'x', 'sso-not-logged-in', '']] },
+  reauth:  { label: '6 재인증 필요', sso: 'reauth', cut: ['nSso', 'w'], res: { box: 'warn', code: 'sso-reauth-required', t: '로그인이 만료됐습니다', p: '[재인증] 을 누르고 브라우저에서 로그인한 뒤 다시 호출하세요.' }, log: LOG_FLOW.slice(2) },
+  unavail: { label: '7 로그인 서버 못 닿음', sso: 'unk', cut: ['nSso', ''], res: { box: 'bad', code: 'sso-unavailable', t: '로그인 서버에 닿지 못했습니다', p: '게이트웨이가 로그인 서버에 연결하지 못했습니다. 잠시 뒤 다시 호출하세요.' }, log: [['14:07:15', 'x', 'sso-unavailable', '']] },
+  post:    { label: '8 POST 성공', sso: 'ok', method: 'POST', path: '/api/pms/v2/mywork/pages', bodyText: '{\n  "page": 1,\n  "size": 20,\n  "status": "IN_PROGRESS"\n}', res: { status: 200, path: '/api/pms/v2/mywork/pages', ms: 240 }, log: [['14:10:02', 200, 'POST /api/pms/v2/mywork/pages', '240 ms']] },
+  postbad: { label: '9 POST 본문 틀림', sso: 'ok', method: 'POST', path: '/api/pms/v2/mywork/pages', bodyText: '{\n  "page": 1\n  "size": 20\n}', badBody: true, res: 'none', log: [] },
+  relogin: { label: '10 재인증 중', sso: 'busy', cut: ['nSso', 'w'], res: { box: 'warn', code: 'sso-reauth-required', t: '로그인이 만료됐습니다', p: '브라우저에서 로그인하는 중입니다. 끝나면 패널이 다시 확인합니다.' }, lock: true, log: LOG_FLOW.slice(2) }
+}
+
+let cur = 'idle', path = PATHS[0], method = 'GET', timer = 0
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+const reason = { 200: 'OK', 401: 'Unauthorized', 500: 'Internal Server Error' }
+const cls = (n) => 's' + String(n)[0]
+function json(v) {
+  // 키는 한 단계 낮춘 명도, 괄호 · 쉼표는 가장 낮게. 색은 쓰지 않는다
+  return esc(JSON.stringify(v, null, 2))
+    .replace(/("(?:[^"\\]|\\.)*")(\s*:)/g, '<span class="k">$1</span><span class="p">$2</span>')
+    .replace(/^(\s*)([{}\[\],]+)/gm, '$1<span class="p">$2</span>')
+    .replace(/([,{\[])$/gm, '<span class="p">$1</span>')
+}
+
+function render() {
+  const st = STATES[cur], sso = SSO[st.sso]
+  // 로그인 마디
+  $('pSso').className = 'pin ' + sso.pin
+  $('ssoT').textContent = sso.t; $('ssoT').className = sso.tc || ''
+  $('ssoS').textContent = sso.s
+  // 끊긴 마디: 그 아래 줄이 점선
+  for (const id of ['nSso', 'nReq']) $(id).className = 'node'
+  if (st.cut) $(st.cut[0]).className = 'node cut ' + st.cut[1]
+  // 요청 마디
+  const busy = st.res === 'wait', r0 = st.res
+  $('pReq').className = 'pin ' + (r0.status ? 'ok' : 'idle')
+  $('path').readOnly = busy
+  document.querySelectorAll('#method button').forEach((x) => { const on = x.dataset.m === method; x.setAttribute('aria-checked', on); x.tabIndex = on ? 0 : -1; x.disabled = busy })
+  $('bodybox').hidden = method !== 'POST'
+  $('reqBody').readOnly = busy
+  const go = $('go')
+  go.disabled = busy || !!st.lock
+  go.className = 'btn ' + (st.sso === 'reauth' ? '' : 'primary') + (busy ? ' busy' : '')
+  go.innerHTML = busy ? '<span class="sp" aria-hidden="true"></span>부르는 중' : '호출'
+  go.title = st.lock ? '로그인을 마친 뒤 호출하세요' : ''
+  // [재인증]: 만료면 이 화면의 primary, 진행 중이면 돌고, 부르는 중엔 쉰다
+  const b = $('ssoBtn'), relog = st.sso === 'busy'
+  b.className = 'btn ' + (st.sso === 'reauth' ? 'primary' : '') + (relog ? ' busy' : '')
+  b.disabled = busy || relog
+  b.innerHTML = relog ? '<span class="sp" aria-hidden="true"></span>로그인 중' : '재인증'
+  $('chips').innerHTML = PATHS.map((p) => `<button type="button" data-p="${p}" aria-pressed="${p === path}" title="${p}"${busy ? ' disabled' : ''}>${p.split('/').slice(-2).join('/')}</button>`).join('')
+  // 응답 마디
+  const r = st.res, pin = $('pRes'), out = $('res')
+  if (r === 'none') {
+    pin.className = 'pin idle'
+    out.innerHTML = '<div class="none"><b>아직 부르지 않았습니다</b><span>[호출] 을 누르면 상태 코드 · 걸린 시간 · 본문이 여기 나옵니다.</span></div>'
+  } else if (r === 'wait') {
+    pin.className = 'pin run'
+    out.innerHTML = `<div class="wait"><span>${method}</span><code>${esc(path)}</code><span class="meta" id="el">0.0초</span></div>`
+  } else if (r.box) {
+    pin.className = 'pin idle'
+    out.innerHTML = `<div class="box ${r.box}" role="alert"><div class="h"><b>${r.t}</b><code>${r.code}</code></div><p>${r.p}</p>${r.act ? `<div class="acts"><button type="button" class="btn sm tint">${r.act} <svg class="i"><use href="#i-out"/></svg></button></div>` : ''}</div>`
+  } else {
+    const body = r.body || BODIES[r.path || path]
+    pin.className = 'pin ' + ({ s2: 'ok', s4: 'warn', s5: 'bad' })[cls(r.status)]
+    const hint = r.status === 401 ? '<p class="hint">업무 서버가 토큰을 받지 않았습니다. <b>재인증</b> 한 뒤 호출해 보세요.</p>' : ''
+    const size = new Blob([JSON.stringify(body)]).size
+    out.innerHTML = `<div class="nb" style="gap:8px"><div class="stat"><span class="code ${cls(r.status)}">${r.status}</span><span class="reason">${reason[r.status]}</span><span class="meta">${r.ms.toLocaleString()} ms · ${size} B</span><button type="button" class="btn sm ghost" id="copy"><svg class="i"><use href="#i-copy"/></svg>복사</button></div>${hint}<pre class="json" tabindex="0" aria-label="응답 본문">${json(body)}</pre></div>`
+  }
+  // 기록
+  $('log').innerHTML = st.log.length ? st.log.map(([tm, c, p, ms]) => {
+    const ev = c === 'ev' || c === 'x'
+    return `<li><span class="tm">${tm}</span><span class="c ${c === 'x' ? 'x' : c === 'ev' ? '' : cls(c)}">${c === 'ev' ? '↻' : c === 'x' ? '✕' : c}</span><span class="pt${ev ? ' ev' : ''}" title="${p}">${p}</span><span class="ms">${ms}</span></li>`
+  }).join('') : '<li class="emptylog" style="display:block">아직 없습니다. 이 패널을 닫으면 지워집니다.</li>'
+  document.querySelectorAll('#mStates button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.s === cur))
+}
+
+// 본문 검사 — [호출] 때와 칸을 떠날 때 본다. 고쳐서 맞으면 바로 지운다
+function checkBody(show) {
+  const t = $('reqBody'), err = $('bodyErr'), v = t.value.trim()
+  let msg = ''
+  if (method === 'POST' && v) {
+    try { JSON.parse(v) } catch (e) {
+      const m = /line (\d+) column (\d+)/.exec(e.message)
+      msg = m ? `${m[1]}번째 줄 ${m[2]}번째 글자 근처를 확인하세요.` : e.message
+    }
+  }
+  if (!msg) { t.removeAttribute('aria-invalid'); err.hidden = true; return true }
+  if (show) { t.setAttribute('aria-invalid', 'true'); err.innerHTML = '<b>올바른 JSON 이 아닙니다:</b> ' + esc(msg); err.hidden = false }
+  return false
+}
+function call() {
+  if ($('go').disabled) return
+  if (!checkBody(true)) { $('reqBody').focus(); return }
+  path = $('path').value.trim()
+  clearInterval(timer)
+  cur = 'calling'; render()
+  const t0 = performance.now()
+  timer = setInterval(() => { const el = $('el'); if (el) el.textContent = ((performance.now() - t0) / 1000).toFixed(1) + '초' }, 100)
+  setTimeout(() => {
+    clearInterval(timer)
+    STATES.ok.res = { status: 200, path: BODIES[path] ? path : PATHS[0], ms: Math.round(performance.now() - t0) }
+    cur = 'ok'; render()
+  }, 900)
+}
+$('go').addEventListener('click', call)
+$('method').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; method = b.dataset.m; render(); checkBody(false); b.focus() })
+$('method').addEventListener('keydown', (e) => {
+  if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+  e.preventDefault(); method = method === 'GET' ? 'POST' : 'GET'; render(); $('method').querySelector(`[data-m="${method}"]`).focus()
+})
+$('reqBody').addEventListener('blur', () => checkBody(true))
+$('reqBody').addEventListener('input', () => { if ($('reqBody').getAttribute('aria-invalid')) checkBody(true) })
+$('path').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); call() } })
+$('path').addEventListener('input', () => { path = $('path').value.trim(); document.querySelectorAll('#chips button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.p === path)) })
+$('chips').addEventListener('click', (e) => { const c = e.target.closest('button'); if (!c) return; path = c.dataset.p; $('path').value = path; render(); $('path').focus() })
+$('ssoBtn').addEventListener('click', () => {
+  if (cur !== 'calling' && cur !== 'relogin') { cur = 'relogin'; render(); setTimeout(() => { if (cur === 'relogin') { cur = 'idle'; render() } }, 2500) }
+})
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('#copy'); if (!c) return
+  c.classList.add('done'); c.innerHTML = '<svg class="i"><use href="#i-check"/></svg>복사했습니다'
+  setTimeout(() => { c.classList.remove('done'); c.innerHTML = '<svg class="i"><use href="#i-copy"/></svg>복사' }, 1800)
+})
+
+// 시안 도구
+const q = new URLSearchParams(location.search)
+for (const [k, v] of Object.entries(STATES)) $('mStates').insertAdjacentHTML('beforeend', `<button type="button" data-s="${k}">${v.label}</button>`)
+function pick(k) {
+  clearInterval(timer); cur = k
+  const st = STATES[k]
+  method = st.method || 'GET'; path = st.path || PATHS[0]; $('path').value = path
+  $('reqBody').value = st.bodyText || '{\n  \n}'
+  render(); checkBody(!!st.badBody)
+}
+$('mStates').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) pick(b.dataset.s) })
+for (const w of [320, 360, 520, 600]) $('mWidth').insertAdjacentHTML('beforeend', `<button type="button" data-w="${w}">${w}</button>`)
+const setW = (w) => { $('frame').style.setProperty('--w', w + 'px'); document.querySelectorAll('#mWidth button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.w == w)) }
+$('mWidth').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setW(b.dataset.w) })
+$('mTheme').innerHTML += '<button type="button" data-t="">시스템</button><button type="button" data-t="dark">다크</button>'
+$('mTheme').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) document.documentElement.className = b.dataset.t })
+if (q.get('bare')) document.body.classList.add('bare')
+setW(q.get('w') || 520)
+pick(STATES[q.get('s')] ? q.get('s') : 'idle')
+</script>
+</body>
+</html>
