@@ -188,9 +188,9 @@ export interface ServiceComposerApi {
 export interface ServiceComposerLive {
   /** 확정된 글 — 본문 색. 2000자를 넘으면 끝만 남는다(tentative 도 같다) */
   text: string
-  /** 아직 통째로 바뀔 수 있는 글 — 확정된 글 뒤에 흐리게 */
+  /** 아직 통째로 바뀔 수 있는 글 — 확정된 글 뒤에 빈칸 하나를 두고 흐리게 */
   tentative?: string
-  /** 이 프로젝트 폴더의 대화에서만 보인다. 없으면 버튼이 보이는 모든 대화 */
+  /** 이 프로젝트 폴더의 대화에서만 보인다. 없으면 버튼이 보이는 모든 대화(프로젝트별 서비스도 다른 프로젝트에 보인다) */
   directory?: string
 }
 

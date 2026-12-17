@@ -332,7 +332,8 @@ const off = host.composer.register({ id: 'mic', icon: 'icons/mic.svg', title: '�
 - `host.composer.update(id, { title?, active?, icon? })` 로 툴팁 · 눌림 표시(`active`) · 아이콘을 바꾼다. 없는 `id` 면 던진다.
 - `host.composer.update(id, { live: { text, tentative?, directory? } })` 로 일하는 동안의 **중간 글**을 입력창 위에 실시간으로 보인다. `text` 는 확정된 글(본문 색), `tentative` 는 아직 바뀔 수 있는 글(흐리게)이고, 부를 때마다 통째로 바뀐다. 입력창에 쓰던 글은 건드리지 않는다 — 넣으려면 `chat.compose`.
   - 버튼이 켜진(`active: true`) 동안만 보인다. `live: null` 이거나 버튼을 끄거나 서비스가 내려가면 지워진다.
-  - `directory` 를 주면 그 프로젝트 폴더의 대화에서만 보인다 — 앱 전체(`scope: "app"`) 서비스는 누를 때 받은 `directory` 를 준다.
+  - `directory` 를 주면 그 프로젝트 폴더의 대화에서만 보인다 — 빼면 버튼이 보이는 모든 대화에 보인다(프로젝트별 서비스도 켜 둔 다른 프로젝트의 대화에 보인다). 한 프로젝트의 일이면 범위와 상관없이 누를 때 받은 `directory` 를 준다.
+  - `text` 와 `tentative` 가 둘 다 있으면 앱이 사이에 빈칸 하나를 넣는다 — 낱말 가운데서 나누지 않는다.
   - 각각 2000자까지 — 넘으면 던지지 않고 끝만 남긴다. 부를 때마다 화면이 다시 그려지니 글이 바뀔 때만 부른다.
   - 옛 앱은 `live` 를 무시한다(던지지 않는다).
 - 프로젝트별(`scope: "project"`) 서비스의 버튼은 그 프로젝트에서 켜졌을 때만 보인다. 서비스가 내려가면(끄기 · 지우기 · 다시 설치) 걷힌다.
