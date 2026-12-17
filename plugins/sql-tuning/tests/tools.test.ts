@@ -116,7 +116,7 @@ describe('도구', () => {
     const c = (id: number) => `measure select /* rewrite */ * from t where id = :id {"id":${id}}`
     // 데우기(원래 · 후보) → 원래 먼저 → 후보 먼저 → 원래 먼저
     expect(adapter.calls).toEqual([o(1), c(1), o(1), c(1), c(1), o(1), o(1), c(1), o(2), c(2), o(2), c(2), c(2), o(2), o(2), c(2)])
-    expect(text).toContain('then 3 times alternating which runs first; ms and buffers are the median')
+    expect(text).toContain('then 3 times alternating which runs first; every number is the median')
     // 체크섬 앞 8자도 같이 보인다 — AI 가 report 도구의 checksum 칸을 채울 수 있게
     expect(text).toMatch(/\{"id":1\} \| 2 rows · 160ms · 33,551 buffers · sum \w{1,8} \| 2 rows · 2ms · 6 buffers · sum \w{1,8} \| yes/)
     expect(text).not.toContain('WARNING')
@@ -153,6 +153,13 @@ describe('도구', () => {
     const adapter = fakeAdapter({ measure: async (sql) => { const ms = times[sql.includes('rewrite') ? 'c' : 'o']!.shift()!; return { rows: 1, checksum: 'aa', ms, buffers: ms * 10 } } })
     const text = (await toolsOf(adapter)['compare']!.run({ original: 'select a from t', candidate: 'select /* rewrite */ a from t' })).text
     expect(text).toContain('(none) | 1 rows · 200ms · 2,000 buffers · sum aa | 1 rows · 5ms · 50 buffers · sum aa | yes')
+  })
+
+  it('compare — 디스크 · PGA · Temp 도 중앙값으로, 한 번이라도 못 잰 지표는 뺀다', async () => {
+    let n = 0
+    const adapter = fakeAdapter({ measure: async (sql) => (sql.includes('rewrite') ? { rows: 1, checksum: 'aa', ms: 1, disk: 0, pgaKb: 0, tempKb: 0 } : { rows: 1, checksum: 'aa', ms: 9, disk: 14177, tempKb: 32768, ...(n++ !== 2 && { pgaKb: 43264 }) }) })
+    const text = (await toolsOf(adapter)['compare']!.run({ original: 'select a from t', candidate: 'select /* rewrite */ a from t' })).text
+    expect(text).toContain('(none) | 1 rows · 9ms · 14,177 disk · temp 32768KB · sum aa | 1 rows · 1ms · 0 disk · pga 0KB · temp 0KB · sum aa | yes')
   })
 
   it('compare — 행은 같고 순서만 다르면 알리고, 회마다 결과가 다르면 경고', async () => {

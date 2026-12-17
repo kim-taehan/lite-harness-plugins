@@ -146,7 +146,7 @@ describe('Oracle measure', () => {
     const connection: OracleConnection = {
       callTimeout: 0,
       async execute(sql) {
-        if (sql.includes('v$mystat')) return { rows: [[(reads += 50)]] }
+        if (sql.includes('v$mystat')) return { rows: [['session logical reads', (reads += 50)]] }
         let i = 0
         return { resultSet: { getRows: async () => batches[i++] ?? [], close: async () => undefined } }
       },
@@ -156,6 +156,47 @@ describe('Oracle measure', () => {
     const adapter = new OracleAdapter(async () => ({ getConnection: async () => connection }), 'oracle://tuner:x@db:1521/FREEPDB1', { timeoutMs: 1000 })
     expect(await adapter.measure('SELECT id FROM t', undefined, 10)).toMatchObject({ rows: 3, buffers: 50 })
     expect(await adapter.measure('SELECT id FROM t', undefined, 2)).toMatchObject({ rows: 2, partial: true })
+  })
+
+  /** 세션 통계 · 방금 커서 · 작업 영역에 답하는 가짜 — denied 에 든 뷰는 권한 오류 */
+  const metricsAdapter = (denied: string[] = []) => {
+    const asked: string[] = []
+    const stats = [[1000, 500, 100], [3000, 900, 400]]
+    const connection: OracleConnection = {
+      callTimeout: 0,
+      async execute(sql, binds) {
+        const view = ['v$mystat', 'v$session', 'v$sql_workarea'].find((name) => sql.includes(`${name} `))
+        asked.push(view ?? 'query')
+        if (view && denied.includes(view)) throw new Error('ORA-00942: table or view does not exist')
+        if (view === 'v$mystat') {
+          const [buffers, physical, temp] = stats.shift()!
+          return { rows: [['session logical reads', buffers], ['physical reads', physical], ['physical reads direct temporary tablespace', temp]] }
+        }
+        if (view === 'v$session') return { rows: [['abc123', 2]] }
+        if (view === 'v$sql_workarea') return (expect(binds).toEqual({ id: 'abc123', child: 2 }), { rows: [[44302336, 33554432]] })
+        return { resultSet: { getRows: async () => [], close: async () => undefined } }
+      },
+      async rollback() {},
+      async close() {},
+    }
+    return { asked, adapter: new OracleAdapter(async () => ({ getConnection: async () => connection }), 'oracle://tuner:x@db:1521/FREEPDB1', { timeoutMs: 1000 }) }
+  }
+
+  it('디스크 읽기는 Temp 에서 되읽은 것을 빼고, PGA · Temp 는 방금 실행한 커서의 작업 영역에서 KB 로', async () => {
+    const { adapter, asked } = metricsAdapter()
+    // 물리 읽기 +400 중 Temp 되읽기 300 → 디스크 100
+    expect(await adapter.measure('SELECT id FROM t', undefined, 10)).toMatchObject({ buffers: 2000, disk: 100, pgaKb: 43264, tempKb: 32768 })
+    // 다른 문장을 돌리면 prev_sql_id 가 바뀌므로 쿼리 바로 다음에 커서를 묻는다
+    expect(asked).toEqual(['v$mystat', 'query', 'v$session', 'v$mystat', 'v$sql_workarea'])
+  })
+
+  it('V$ 를 못 읽으면 그 지표만 빠지고 비교는 된다', async () => {
+    const noCursor = await metricsAdapter(['v$session']).adapter.measure('SELECT id FROM t', undefined, 10)
+    expect(noCursor).toMatchObject({ buffers: 2000, disk: 100 })
+    expect(noCursor).not.toHaveProperty('pgaKb')
+    const none = await metricsAdapter(['v$mystat', 'v$session', 'v$sql_workarea']).adapter.measure('SELECT id FROM t', undefined, 10)
+    expect(none.rows).toBe(0)
+    for (const key of ['buffers', 'disk', 'pgaKb', 'tempKb']) expect(none).not.toHaveProperty(key)
   })
 })
 

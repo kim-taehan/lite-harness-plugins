@@ -266,10 +266,24 @@ export class OracleAdapter implements Adapter {
     }
   }
 
+  /** 그 커서의 마지막 실행이 정렬 · 해시에 쓴 메모리와 Temp — 작업 영역이 없는 쿼리는 둘 다 0 */
+  private async workAreas(connection: OracleConnection, [id, child]: unknown[]): Promise<{ pgaKb: number; tempKb: number }> {
+    const found = await connection.execute('SELECT NVL(SUM(last_memory_used), 0), NVL(SUM(last_tempseg_size), 0) FROM v$sql_workarea WHERE sql_id = :id AND child_number = :child', { id, child })
+    const kb = (bytes: unknown): number => Math.round(Number(bytes ?? 0) / 1024)
+    return { pgaKb: kb(found.rows?.[0]?.[0]), tempKb: kb(found.rows?.[0]?.[1]) }
+  }
+
   async measure(sql: string, binds: Binds | undefined, rowCap: number): Promise<RunStats> {
     const connection = await this.db()
-    const reads = async (): Promise<number> =>
-      Number((await connection.execute(`SELECT m.value FROM v$mystat m JOIN v$statname n ON n.statistic# = m.statistic# WHERE n.name = 'session logical reads'`)).rows?.[0]?.[0] ?? 0)
+    // 세션 누적값 — 실행 앞뒤의 차가 그 실행 몫이다. 물리 읽기에는 Temp 에서 되읽은 것이 섞여 있어 따로 뺀다(Temp 는 작업 영역에서 본다)
+    const reads = async (): Promise<{ buffers: number; disk: number }> => {
+      const found = await connection.execute(
+        `SELECT n.name, m.value FROM v$mystat m JOIN v$statname n ON n.statistic# = m.statistic#
+         WHERE n.name IN ('session logical reads', 'physical reads', 'physical reads direct temporary tablespace')`,
+      )
+      const value = new Map((found.rows ?? []).map(([name, amount]) => [String(name), Number(amount)]))
+      return { buffers: value.get('session logical reads') ?? 0, disk: (value.get('physical reads') ?? 0) - (value.get('physical reads direct temporary tablespace') ?? 0) }
+    }
     try {
       const before = await reads().catch(() => undefined)
       const checksum = new RowChecksum()
@@ -290,9 +304,12 @@ export class OracleAdapter implements Adapter {
         await result.resultSet.close()
       }
       const ms = Math.round((performance.now() - started) * 10) / 10
+      // 방금 실행한 커서 — 다른 문장을 돌리면 바뀌므로 맨 먼저 묻는다
+      const cursor = (await connection.execute(`SELECT prev_sql_id, prev_child_number FROM v$session WHERE sid = SYS_CONTEXT('USERENV', 'SID')`).catch(() => undefined))?.rows?.[0]
       const after = before === undefined ? undefined : await reads().catch(() => undefined)
+      const areas = cursor && (await this.workAreas(connection, cursor).catch(() => undefined))
       const columns = (result.metaData ?? []).map((column) => column.name)
-      return { rows: checksum.rows, checksum: checksum.value(), ordered: checksum.ordered(), ms, ...(before !== undefined && after !== undefined && { buffers: after - before }), ...(partial && { partial }), ...(columns.length > 0 && { columns }) }
+      return { rows: checksum.rows, checksum: checksum.value(), ordered: checksum.ordered(), ms, ...(before !== undefined && after !== undefined && { buffers: after.buffers - before.buffers, disk: Math.max(after.disk - before.disk, 0) }), ...areas, ...(partial && { partial }), ...(columns.length > 0 && { columns }) }
     } finally {
       await connection.rollback().catch(() => undefined)
     }

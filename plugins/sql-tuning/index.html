@@ -28,74 +28,134 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 .acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 
 .card{background:var(--sheet);border-radius:12px;box-shadow:0 0 0 1px var(--rule);display:grid;min-width:0;transition:opacity .2s}
-.list>.r:last-child{border-radius:0 0 12px 12px}
-.ch{padding:14px 14px 12px;display:grid;gap:4px;min-width:0}
-.ch h2{margin:0;font-size:14.5px;font-weight:650;line-height:1.3}
-.sumline{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;font-size:12.5px;color:var(--ink-2)}
-.chip.run{background:var(--probe-wash);color:var(--probe)}
+.card.hist{overflow:clip}
 
-/* 도구줄 */
-.tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:0 14px 12px}
-.tools .seg{padding:2px;border-radius:10px}
-.tools .seg button{height:28px;padding:0 11px;border-radius:8px;font-size:12.5px;white-space:nowrap;transition:transform .12s var(--ease),background-color .15s,color .15s}
-.tools .seg button:hover{color:var(--ink)}
-.tools .seg button:active{transform:scale(.97)}
-.tools .seg button[aria-pressed=true]{background:var(--sheet);color:var(--ink);font-weight:650;box-shadow:0 0 0 1px var(--rule-strong)}
-.tools .seg button b{font-weight:700;margin-left:3px}
-.tools .seg button.bad[aria-pressed=false] b{color:var(--bad)}
-.tools .sortwrap{display:flex;align-items:center}
-.tools .lbl{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3);margin-right:6px}
+/* 튜닝 이력 — 시안 docs/superpowers/mockups/2026-12-17-sql-tuning-history.html 1안. 이름은 왼쪽, 잰 값은 오른쪽에 줄을 맞추고 나머지는 펼쳐서 본다 */
+.hist{container-type:inline-size;min-width:0}
+.hist .hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 8px 0 16px;min-height:42px}
+.hist .hd h2{margin:0;font-size:14.5px;font-weight:650;white-space:nowrap}
+.fresh{display:flex;align-items:center;gap:2px;font-size:12px;color:var(--ink-2);min-width:0;text-align:right}
+.fresh .badtxt{color:var(--bad);font-weight:650}
+.ib{flex:none;display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:8px;background:none;color:var(--ink-2);transition:background-color .15s,color .15s,transform .12s var(--ease)}
+.ib:hover{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}
+.ib:active{transform:scale(.94)}
+.ib:disabled{cursor:default}
+.ib.turn svg{animation:spin .8s linear infinite}
+.card.stale>.list{opacity:.72}
 
-/* 갱신 상태 줄 — 목록 위 한 줄 */
-.fresh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 10px;min-height:30px;margin:0 14px 6px}
-.fresh .st{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;font-size:12px;color:var(--ink-3);min-width:0}
-.fresh .st .sub{flex-basis:100%;text-wrap:pretty}
-.fresh .st .badtxt{color:var(--bad);font-weight:650}
-.fresh .st .chip{height:20px;font-size:11.5px}
-.fresh .tiny{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--rule-strong);border-top-color:var(--probe);animation:spin .8s linear infinite;flex:none}
-.fresh .btn{height:28px;padding:0 9px;font-size:12px}
-.fresh .again{background:var(--bad-wash);color:var(--bad);box-shadow:none;font-weight:650}
-.fresh .again:hover{background:var(--bad-wash);filter:brightness(.97)}
-.card.stale>.list,.card.stale>.tools{opacity:.72}
+/* 거르기가 곧 개수이고, 판정 표시를 읽는 법이다 */
+.bar{display:flex;align-items:stretch;justify-content:space-between;gap:8px;padding:0 10px 0 16px;box-shadow:inset 0 -1px 0 var(--rule)}
+.tabs{display:flex;gap:16px}
+.tabs button{position:relative;display:inline-flex;align-items:center;gap:5px;height:40px;padding:0;border:0;background:none;color:var(--ink-2);font-size:12.5px;white-space:nowrap;transition:color .15s}
+.tabs button:hover{color:var(--ink)}
+.tabs button::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform:scaleX(0);transition:transform .16s var(--ease)}
+.tabs button[aria-pressed=true]{color:var(--ink);font-weight:650}
+.tabs button[aria-pressed=true]::after{transform:none}
+.sort{align-self:center;height:32px;padding:0 4px;border:0;border-radius:8px;background:transparent;color:var(--ink-2);font:inherit;font-size:12.5px;max-width:104px;cursor:pointer}
+.sort option{background:var(--sheet);color:var(--ink)}
+.sort:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.sort:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
 
-/* 줄 문법 — 판정 · 대상 · 시각 / 핵심 숫자 · 결과서 열기 / 보류 이유 */
-.list{list-style:none;margin:0;padding:0;display:grid}
-.r{position:relative;display:grid;grid-template-columns:66px minmax(0,1fr);column-gap:10px;padding:11px 14px 8px;border-top:1px solid var(--rule);transition:background-color .15s}
-.r:hover{background:var(--well)}
-.r .c1{padding-top:1px;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
-.r .c2{min-width:0;display:grid;gap:3px}
-.l1{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 10px}
+/* 판정 표시 — 색만이 아니라 모양도 다르다(✓ · 멈춤 · 빈 원) */
+.v{flex:none;width:16px;height:16px;border-radius:50%;display:inline-grid;place-items:center}
+.v svg.i{width:10px;height:10px;stroke-width:2.8}
+.v.ok{background:var(--pass-wash);color:var(--pass)}
+.v.hold{background:var(--warn-wash);color:var(--warn);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 30%,transparent)}
+.v.dim{box-shadow:inset 0 0 0 1px var(--rule-strong);color:var(--ink-2)}
+
+/* 값의 변화 — 가운데 부호가 뜻을 말한다: → 바뀜, = 그대로 */
+.chg{white-space:nowrap}
+.chg s{text-decoration:none;color:var(--ink-2)}
+.chg i{font-style:normal;color:var(--ink-3);padding:0 .3em}
+.chg b{font-weight:650;color:var(--ink)}
+.chg small{font-weight:500;color:var(--ink-2);margin-left:1px}
+.up{color:var(--pass)}.down{color:var(--bad)}.flat{color:var(--ink-2)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.list{list-style:none;margin:0;padding:0}
+.r{border-top:1px solid var(--rule)}
+.r:first-child{border-top:0}
+.row{position:relative;display:grid;grid-template-columns:16px minmax(0,1fr) auto 14px;column-gap:10px;align-items:start;padding:10px 10px 10px 14px;transition:background-color .15s}
+.row:hover{background:var(--well)}
+.row>.v{margin-top:3px}
+.tg{display:block;width:100%;padding:0;border:0;background:none;text-align:left;font-size:13.5px;font-weight:600;line-height:22px;letter-spacing:-.01em;overflow-wrap:anywhere}
+.tg>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tg::after{content:"";position:absolute;inset:0}
+.tg:focus-visible{outline:0}
+.tg:focus-visible::after{outline:2px solid var(--probe);outline-offset:-2px;border-radius:8px}
+.who{display:contents}
+.row .sub{grid-column:2/4;grid-row:2;font-size:12px;line-height:18px;color:var(--ink-2);display:flex;min-width:0;white-space:nowrap}
+.sub .memo,.sub .clk{display:none}
+.sub .d{flex:none}
+.sub .w{overflow:hidden;text-overflow:ellipsis}
+.sub .nr{margin-left:auto;padding-left:10px;flex:none}
+.m{text-align:right;min-width:0;grid-column:3;grid-row:1}
+.m .chg{display:block;font-size:13px;line-height:22px}
+.m .chg b{font-size:17px;font-weight:700;letter-spacing:-.02em}
+.m .chg small{font-size:12px}
+.m .sb{font-size:12px;line-height:18px;color:var(--ink-2);white-space:nowrap}
+.m .say{display:block;font-size:13px;line-height:22px;font-weight:650;white-space:nowrap}
+.m .say.none{font-weight:400;color:var(--ink-2);font-size:12.5px}
+.m.blk,.m .sb,.row>.lk,.row>.gone{display:none}
+.lk{border:0;background:none;padding:0 6px;height:32px;border-radius:8px;color:var(--probe);font-size:12.5px;font-weight:500;white-space:nowrap}
+.lk:hover{background:var(--probe-wash)}
+.lk:disabled{opacity:.45;cursor:not-allowed}
+.gone{font-size:12px;color:var(--ink-2)}
+.todo{grid-column:2/-1;margin-top:2px;font-size:12px;line-height:18px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.todo b{font-weight:650;color:var(--warn);margin-right:6px}
+.todo b.ix{color:var(--ink);font-weight:500}
+.row>svg.cv{grid-column:4;grid-row:1;margin-top:4px;width:14px;height:14px;color:var(--ink-3);transition:transform .16s var(--ease)}
+.open .cv{transform:rotate(180deg)}
+.open .todo{display:none}
+.new{color:var(--probe);font-size:11.5px;font-weight:650;margin-left:6px}
+.new.fade{animation:fadeout .4s ease-out forwards}
+@keyframes fadeout{to{opacity:0}}
+
+/* 펼친 안쪽 */
+.dt{padding:4px 14px 16px;display:grid;gap:14px}
+.about{display:grid;gap:10px;font-size:12.5px;color:var(--ink-2);align-content:start}
+.about p{margin:0;max-width:62ch;overflow-wrap:anywhere;text-wrap:pretty}
+.about b{display:block;color:var(--ink);font-weight:650}
+.about .h b{color:var(--warn)}
+.mt{display:grid;grid-template-columns:auto auto auto auto minmax(0,auto);justify-content:start;align-content:start;column-gap:7px;row-gap:5px;margin:0;font-size:12.5px;line-height:20px;align-items:baseline}
+.mt>div{display:contents}
+.mt dt{color:var(--ink-2);padding-right:7px;white-space:nowrap}
+.mt dd{margin:0;text-align:right;white-space:nowrap}
+.mt .o{color:var(--ink-2)}
+.mt .s{color:var(--ink-3);text-align:center}
+.mt .n{font-weight:600;text-align:left}
+.mt .p{padding-left:6px;font-size:12px}
+.mt .none{grid-column:2/-1;text-align:left;color:var(--ink-2)}
+.mt .lead dt{color:var(--ink);font-weight:600}
+.mt .lead .n{font-weight:700}
+.mt .gap dt,.mt .gap dd{margin-top:5px}
+.ft{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ft .quiet{margin-right:-11px;background:none;box-shadow:none;color:var(--ink-2);font-weight:500}
+.ft .quiet:hover{background:var(--bad-wash);color:var(--bad)}
+.dt .confirm .busy{display:flex;align-items:center;gap:8px;color:var(--ink-2)}
+@container (min-width:640px){
+  .row{grid-template-columns:16px minmax(0,1fr) 148px 168px auto 14px;column-gap:14px;padding:11px 14px 11px 16px}
+  .who{display:block;min-width:0}
+  .m.blk{display:block;grid-column:4}
+  .m.blk .chg b{font-size:14px;font-weight:600;letter-spacing:0}
+  .m .sb{display:block}
+  .m.span{grid-column:3/5}
+  .row>.lk{display:block;grid-column:5;grid-row:1;position:relative;z-index:1;margin:-5px -6px -5px 0}
+  .row>.gone{display:block;grid-column:5;grid-row:1;line-height:22px}
+  .row>svg.cv{grid-column:6}
+  .todo{grid-column:2/5}
+  .sub .nr{display:none}
+  .sub .clk{display:inline}
+  .sub .memo{display:inline;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .sub .w{flex:none;max-width:50%}
+  .dt{grid-template-columns:auto minmax(0,1fr);gap:16px 44px;padding:6px 16px 18px 46px}
+  .dt .ft,.dt .confirm,.dt .inline-err{grid-column:1/-1}
+  .dt.solo{grid-template-columns:minmax(0,1fr)}
+}
 .tgt{min-width:0;overflow-wrap:anywhere;font-family:var(--mono);font-size:12.5px;font-weight:650;letter-spacing:-.01em}
-.r.ok .tgt{font-weight:600}
 .tgt.plain{font-family:inherit;font-size:13.5px;letter-spacing:0}
 .when{flex:none;margin-left:auto;font-size:12px;color:var(--ink-3);white-space:nowrap}
-.l2{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:30px}
-.l2 .num{display:flex;flex-wrap:wrap;gap:0 8px;font-size:12.5px;color:var(--ink-2);align-items:baseline;padding:4px 0}
-.l2 .num b{font-size:13px;font-weight:700;color:var(--ink)}
-.r.ok .l2 .num b{font-weight:600;color:var(--ink-2)}
-.l2 .num .gain{color:var(--pass);font-weight:700}
-.l2 .num .dim{color:var(--ink-3)}
-.l2 .acts{margin-left:auto;gap:2px}
-.l2 .acts .btn{height:28px;padding:0 10px}
-.r.ok .l2 .acts .btn:not(.danger),.r.old .l2 .acts .btn:not(.danger){background:none;box-shadow:none;color:var(--probe);font-weight:500;padding:0 4px;height:30px}
-.r.ok .l2 .acts .btn:not(.danger):hover,.r.old .l2 .acts .btn:not(.danger):hover{background:none;text-decoration:underline;text-underline-offset:2px}
-.l2 .acts{align-items:center}
-.l2 .acts .btn.danger{font-weight:500;opacity:.9}
-.l2 .acts .btn.danger:disabled{opacity:.45}
-.r .confirm{margin:4px 0 4px}
-.r .confirm .busy{display:flex;align-items:center;gap:8px;color:var(--ink-2)}
-.r .inline-err{margin:4px 0}
-.gone{font-size:12px;color:var(--ink-3);padding:0 4px;min-height:30px;display:inline-flex;align-items:center;gap:6px}
-.gone::before{content:"";width:6px;height:6px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
-.reason{margin:2px 0 4px;padding:7px 10px;border-radius:8px;background:var(--warn-wash);font-size:12.5px;line-height:1.5;display:grid;gap:2px;text-wrap:pretty}
-.reason .at{font-weight:700;color:var(--warn)}
-.reason .msg{color:var(--ink);overflow-wrap:anywhere}
 .note{margin:0 0 4px;font-size:12px;color:var(--ink-3);text-wrap:pretty}
-.note.warn{color:var(--warn)}
-.note b{font-weight:650}
-.chip.new{height:18px;padding:0 7px;font-size:11px;background:var(--probe-wash);color:var(--probe);box-shadow:inset 0 0 0 1px var(--probe-ring)}
-.chip.new.fade{animation:fadeout .4s ease-out forwards}
-@keyframes fadeout{to{opacity:0}}
 .listnote{margin:0;padding:10px 14px;border-top:1px solid var(--rule);font-size:12px;color:var(--ink-3);text-wrap:pretty}
 
 /* 비어 있음 · 읽는 중 · 오류 */
@@ -151,11 +211,6 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 .link{border:0;background:none;padding:0 2px;min-height:28px;color:var(--probe);font-size:12px;font-weight:500;text-align:left;border-radius:4px}
 .link:hover{text-decoration:underline;text-underline-offset:2px}
 .link:active{opacity:.7}
-.chip{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
-.chip.bad{background:var(--bad-wash);color:var(--bad)}
-.chip.ok{background:var(--pass-wash);color:var(--pass)}
-.chip.warn{background:var(--warn-wash);color:var(--warn)}
-.chip.off{background:var(--well);color:var(--ink-2);font-weight:600;box-shadow:inset 0 0 0 1px var(--rule)}
 .fallback{margin:-4px 2px 0;font-size:12px;color:var(--ink-3);text-wrap:pretty}
 /* 규칙 */
 .rules{display:grid}
@@ -230,6 +285,8 @@ textarea:focus{outline:0;box-shadow:0 0 0 1.5px var(--probe),0 0 0 4px var(--pro
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 12.5h5M9.5 16h5"/></symbol>
   <symbol id="i-retry" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4.5v4h-4"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
 </svg>
 <div id="app"></div>
@@ -344,7 +401,8 @@ const state = {
   listError: undefined, // 첫 읽기가 실패했을 때 글(이전 목록이 없을 때만)
   readFailed: false, // 이전 목록이 있는데 이번 읽기가 실패 → "낡은 목록"
   slow: false, // 읽기가 300ms 넘게 걸리는 중
-  filter: 'all', // 'all' | 'hold'
+  filter: 'all', // 'all' | 'ok' | 'hold'
+  open: new Set(), // 펼친 줄(폴더 이름)
   sort: 'recent', // 'recent' | 'hold'
   marks: {}, // { 폴더이름: '새로' | '바뀜' } — 직전 읽기와 비교, 6초 뒤 사라진다
   markFade: false,
@@ -510,9 +568,9 @@ function el(tag, props = {}, ...children) {
   for (const child of children.flat(Infinity)) if (child !== undefined && child !== null && child !== false) node.append(child)
   return node
 }
-function icon(name) {
+function icon(name, cls = '') {
   const holder = document.createElement('template')
-  holder.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`
+  holder.innerHTML = `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`
   return holder.content.firstChild
 }
 /** 단추 — kind: primary · tint · ghost · danger · solid-bad · '' / out: 바깥(설정 · 파일)으로 나가는 화살표 / fk: 다시 그려도 포커스를 되돌릴 이름 */
@@ -569,7 +627,7 @@ async function fetchReports() {
   return { rows, total: names.length, truncated, readAt: Date.now() }
 }
 
-const signature = (row) => JSON.stringify([row.file, row.meta && [row.meta.verdict, row.meta.target, row.meta.cost, row.meta.compare, row.meta.cause, row.meta.index_proposed]])
+const signature = (row) => JSON.stringify([row.file, row.meta && [row.meta.verdict, row.meta.target, row.meta.cost, row.meta.metrics, row.meta.compare, row.meta.cause, row.meta.index_proposed]])
 let markTimer
 function markChanges(before, after) {
   if (!before) return
@@ -650,24 +708,49 @@ function when(date) {
   const gap = start(new Date()) - start(date)
   return gap === 0 ? `오늘 ${clock(date)}` : gap === 864e5 ? `어제 ${clock(date)}` : `${day(date)} ${clock(date)}`
 }
+const dayLabel = (date) => when(date).replace(/ \S+$/, '')
 const num = (n) => Number(n).toLocaleString('en-US')
 
+// [이력 계산] 화면을 모르는 순수 함수 — tests/history.test.ts 가 이 구간만 떼어 시험한다
+/** AI 가 쓴 긴 대상 글 → 묶음 · 이름 · 설명. "EgovArticle.selectArticleList (게시판 …)" · "X.xml :: selectX". 모양을 모르면 괄호 앞을 통째로 이름으로 */
+function splitTarget(target) {
+  const [, head, memo = ''] = /^(.+?)(?:\s*\((.*)\))?$/s.exec(target.trim()) ?? [, target]
+  const pair = /^(\S+)\s*::\s*(\S+)$/.exec(head) ?? /^([\w$.]+)\.(?!xml$|java$|sql$)([\w$]+)$/i.exec(head)
+  return pair ? { group: pair[1], name: pair[2], memo } : { group: '', name: head, memo }
+}
+/** meta.metrics 중 숫자가 온전한 것만 — 시간이 없으면 실측이 없는 결과서(0.17.0 전)로 본다 */
+function readMetrics(metrics) {
+  const good = (m) => Number.isFinite(m?.before) && Number.isFinite(m?.after) && m.before >= 0 && m.after >= 0
+  if (!good(metrics?.ms)) return undefined
+  return Object.fromEntries(['ms', 'buffers', 'disk', 'pgaKb', 'tempKb'].filter((key) => good(metrics[key])).map((key) => [key, metrics[key]]))
+}
+/** 이보다 작은 차이는 측정 오차 — 칭찬도 경고도 하지 않는다. 튜닝 스킬의 "100 buffers · 5 ms" 와 같다 */
+const NOISE = { ms: 5, buffers: 100 }
+/** [색, 글] — 남은 것이 있으면 100% 라고 쓰지 않고, 보류한 튜닝의 줄어든 수치는 초록으로 보이지 않는다 */
+function rate(metric, key, hold) {
+  const { before, after } = metric
+  if (before === after) return ['flat', '변화 없음']
+  const small = Math.abs(after - before) < (NOISE[key] ?? 0)
+  if (before === 0) return [small ? 'flat' : 'down', '새로 생김']
+  const change = ((after - before) / before) * 100
+  const size = Math.abs(change)
+  const text = after === 0 ? '100' : size >= 100 && change > 0 ? Math.round(size).toLocaleString('en-US') : String(Math.min(99.9, Math.round(size * 10) / 10))
+  return [small || (hold && change < 0) ? 'flat' : change < 0 ? 'up' : 'down', `${change < 0 ? '−' : '+'}${text}%`]
+}
+const kbText = (kb) => (kb === 0 ? '0' : kb >= 1024 ? `${(Math.round(kb / 102.4) / 10).toLocaleString('en-US')}MB` : `${kb.toLocaleString('en-US')}KB`)
+/** 결과가 같은지 — 다른 묶음이 전부 부분 비교라면 다르다고 단정하지 않는다 */
+function sameness(compare) {
+  const [sets, same, partial] = [compare?.sets ?? 0, compare?.same ?? 0, compare?.partial ?? 0]
+  const off = sets - same
+  return { sets, same, partial, off, state: off <= 0 ? 'same' : off > partial ? 'differs' : 'unsure' }
+}
+// [/이력 계산]
+
+/** 제목 오른쪽 — 언제 읽었나 + 새로 고침 */
 function freshView() {
   const list = state.list
-  const refresh = (disabled) => el('button', { type: 'button', class: 'btn ghost', 'data-fk': 'refresh', disabled, 'aria-label': '튜닝 이력 새로 고침', onclick: () => void readReports() }, icon('retry'), '새로 고침')
-  let left
-  let right
-  if (state.slow) {
-    left = [el('span', { class: 'tiny', 'aria-hidden': 'true' }), el('span', {}, '읽는 중…')]
-    right = refresh(true)
-  } else if (state.readFailed) {
-    left = [el('span', { class: 'chip warn' }, '낡은 목록'), el('span', { class: 'badtxt' }, '갱신하지 못했습니다'), el('span', { class: 'sub' }, `${clock(list.readAt)} 에 읽은 튜닝 이력을 보이고 있습니다. 대화에서 바뀐 것은 아직 안 보일 수 있습니다.`)]
-    right = el('button', { type: 'button', class: 'btn again', 'data-fk': 'refresh', onclick: () => void readReports() }, icon('retry'), '다시')
-  } else {
-    left = el('span', {}, `${ago(list.readAt)} 갱신 · ${clock(list.readAt)}`)
-    right = refresh(false)
-  }
-  return el('div', { class: 'fresh', role: 'status', 'aria-live': 'polite' }, el('div', { class: 'st' }, left), right)
+  const text = state.slow ? el('span', {}, '읽는 중…') : state.readFailed ? el('span', { class: 'badtxt' }, `다시 읽지 못함 · ${ago(list.readAt)} 목록`) : list && el('span', { title: `${clock(list.readAt)} 에 읽음` }, ago(list.readAt))
+  return el('div', { class: 'fresh', role: 'status', 'aria-live': 'polite' }, text, el('button', { type: 'button', class: `ib${state.slow ? ' turn' : ''}`, 'data-fk': 'refresh', disabled: state.slow || !list, 'aria-label': '튜닝 이력 새로 고침', title: '새로 고침', onclick: () => void readReports() }, icon('retry')))
 }
 /** 갱신 상태 줄만 다시 그린다 — 60초 타이머 · 읽는 중 표시 */
 function renderFresh() {
@@ -829,7 +912,8 @@ function closeDetail(focusRow = true) {
   state.openError = undefined
   render()
   window.scrollTo(0, view.scrollY)
-  if (focusRow) document.querySelector(`[data-fk="rep:${CSS.escape(view.id)}"]`)?.focus({ preventScroll: true })
+  // 폭에 따라 줄의 [결과서] 가 숨어 있다 — 보이는 것에
+  if (focusRow) [`rep:${view.id}`, `rep2:${view.id}`, `row:${view.id}`].map((fk) => document.querySelector(`[data-fk="${CSS.escape(fk)}"]`)).find((node) => node?.offsetParent)?.focus({ preventScroll: true })
 }
 function reportPage() {
   const view = state.view
@@ -858,59 +942,103 @@ function reportPage() {
   )
 }
 
-function reportRow(row) {
-  const { meta } = row
-  const mark = state.marks[row.id]
-  const evidence = row.file
-    ? el('button', { type: 'button', class: 'btn', 'data-nav': '', 'data-fk': `rep:${row.id}`, 'aria-label': `${meta?.target ?? '이전 결과서'} 결과서 보기`, onclick: () => void openDetail(row.id) }, '결과서 보기')
-    : el('span', { class: 'gone', title: `${reportFile(row.id)} 이 지워졌습니다` }, '결과서 파일 없음')
-  const del = state.del?.id === row.id ? state.del : undefined
-  const busyDel = del?.phase === 'busy'
-  const label = meta?.target ?? `${when(row.at)} 결과서`
-  const remove = el('button', { type: 'button', class: 'btn danger', 'data-fk': `del:${row.id}`, disabled: state.del?.phase === 'busy', 'aria-label': `${label} 결과서 삭제`, onclick: () => askDelete(row.id) }, '삭제')
-  const delBox = del && (del.phase === 'error' ? inlineError({ title: '삭제하지 못했습니다', text: del.text }) : deleteBox(row, label, del))
-  if (busyDel) evidence.disabled = true
-  const markChip = mark && el('span', { class: `chip new${state.markFade ? ' fade' : ''}` }, mark)
-  if (!meta) {
-    return el(
-      'li',
-      { class: 'r old' },
-      el('div', { class: 'c1' }, el('span', { class: 'chip off' }, '이전'), markChip),
-      el('div', { class: 'c2' }, el('div', { class: 'l1' }, el('span', { class: 'tgt plain' }, '이전 결과서'), el('span', { class: 'when' }, when(row.at))), el('div', { class: 'l2' }, el('span', { class: 'num' }, el('span', { class: 'dim' }, '판정 · 숫자 요약이 없는 결과서입니다')), el('span', { class: 'acts' }, evidence, remove)), delBox),
-    )
+const verdictMark = (verdict, measured = true) => el('span', { class: `v ${verdict === 'hold' ? 'hold' : verdict === 'ok' && measured ? 'ok' : 'dim'}`, 'aria-hidden': 'true' }, verdict && icon(verdict === 'hold' ? 'pause' : 'check'))
+/** 원래 → 고친 값. 화면 읽기에는 부호 대신 말로 */
+const changeText = ({ before, after }, unit = '') => el('span', { class: 'chg' }, el('s', {}, num(before)), el('i', { 'aria-hidden': 'true' }, before === after ? '=' : '→'), el('span', { class: 'sr' }, before === after ? ' 그대로 ' : ' 에서 '), el('b', {}, num(after)), unit && el('small', {}, unit))
+
+/** 펼친 안쪽의 지표 다섯 줄 — 못 잰 것은 0 이 아니라 "확인 못 함" */
+function metricLines(metrics, hold) {
+  const line = (key, label, show, cls = '') => {
+    const metric = metrics[key]
+    if (!metric) return el('div', { class: cls }, el('dt', {}, label), el('dd', { class: 'none' }, '확인 못 함'))
+    const still = metric.before === metric.after
+    const [tone, text] = rate(metric, key, hold)
+    return el('div', { class: cls }, el('dt', {}, label), el('dd', { class: 'o' }, show(metric.before)), el('dd', { class: 's', 'aria-hidden': 'true' }, still ? '=' : '→'), el('dd', { class: 'n' }, show(metric.after)), el('dd', { class: `p ${tone}` }, still ? '' : text))
   }
-  const ok = meta.verdict === 'ok'
-  const cost = meta.cost
-  const pct = cost && cost.before > 0 ? Math.round((1 - cost.after / cost.before) * 100) : 0
-  const costText = cost ? `비용 ${num(cost.before)} → ${num(cost.after)}` : '비용 확인 못 함'
-  const sets = meta.compare?.sets ?? 0
-  const same = el('span', {}, '결과 동일 ', el('b', {}, `${meta.compare?.same ?? 0}/${sets}`), meta.compare?.partial > 0 && el('span', { class: 'dim' }, ` · 부분 비교 ${meta.compare.partial}`))
-  const nums = ok
-    ? el('span', { class: 'num' }, el('span', {}, el('b', {}, costText), pct > 0 && [' ', el('span', { class: 'gain' }, `−${pct}%`)]), same)
-    : el('span', { class: 'num' }, same, el('span', { class: 'dim' }, `${costText} · 미확인`))
-  return el(
-    'li',
-    { class: ok ? 'r ok' : 'r' },
-    el('div', { class: 'c1' }, el('span', { class: `chip ${ok ? 'ok' : 'warn'}` }, ok ? '개선 성공' : '적용 보류'), markChip),
+  return el('dl', { class: 'mt' }, line('ms', '수행 시간', (n) => `${num(n)}ms`, 'lead'), line('buffers', '읽은 블록', num, 'lead'), line('disk', '디스크 읽기', num, 'gap'), line('pgaKb', '작업 메모리 PGA', kbText), line('tempKb', '넘친 양 Temp', kbText))
+}
+
+/** 줄 오른쪽의 값과, 좁은 폭에서 둘째 줄 끝에 붙는 개선율 */
+function rowValues(meta, metrics, result, hold) {
+  if (result?.state === 'differs') return { near: `${result.sets}건 중 ${result.off}건`, cells: el('div', { class: 'm span' }, el('span', { class: 'say down' }, '결과 다름'), el('span', { class: 'sb' }, `${result.sets}건 중 ${result.off}건`)) }
+  if (!metrics) return { near: '', cells: el('div', { class: 'm span' }, el('span', { class: 'say none' }, meta ? '실측 없음' : '요약 없음')) }
+  const { ms, buffers } = metrics
+  const [tone, text] = rate(ms, 'ms', hold)
+  const block = buffers && rate(buffers, 'buffers', hold)
+  const moved = buffers && buffers.before !== buffers.after
+  return {
+    near: [el('span', { class: tone }, text), moved && [' · 블록 ', el('span', { class: block[0] }, block[1])]],
+    cells: [
+      el('div', { class: 'm' }, el('span', { class: 'sr' }, '수행 시간 '), changeText(ms, 'ms'), el('span', { class: 'sb' }, '시간 ', el('span', { class: tone }, text))),
+      el('div', { class: 'm blk' }, buffers ? [el('span', { class: 'sr' }, '읽은 블록 '), changeText(buffers), el('span', { class: 'sb' }, '블록 ', moved && el('span', { class: block[0] }, block[1]))] : el('span', { class: 'say none' }, '블록 확인 못 함')),
+    ],
+  }
+}
+
+function reportRow(row) {
+  const { id, meta } = row
+  const hold = meta?.verdict === 'hold'
+  const metrics = readMetrics(meta?.metrics)
+  const result = meta && sameness(meta.compare)
+  const { group, name, memo } = meta ? splitTarget(meta.target) : { group: '', name: '이전 결과서', memo: '' }
+  const label = meta?.target ?? `${when(row.at)} 결과서`
+  const open = state.open.has(id)
+  const del = state.del?.id === id ? state.del : undefined
+  const busy = del?.phase === 'busy'
+  const values = rowValues(meta, metrics, result, hold)
+  const mark = state.marks[id]
+  const cost = meta?.cost
+  const evidence = (fk, text, cls) => (row.file ? el('button', { type: 'button', class: cls, 'data-fk': `${fk}:${id}`, disabled: busy, 'aria-label': `${label} 결과서 보기`, onclick: () => void openDetail(id) }, text) : el('span', { class: 'gone', title: `${reportFile(id)} 이 지워졌습니다` }, '결과서 파일 없음'))
+  const toggle = () => {
+    open ? state.open.delete(id) : state.open.add(id)
+    if (del && !busy) state.del = undefined
+    render()
+  }
+  const about = () => [
+    hold && meta.cause && el('p', { class: 'h' }, el('b', {}, meta.cause.title), meta.cause.text),
+    result?.state === 'differs' && metrics && el('p', {}, '결과가 달라서, 빨라진 수치는 개선으로 보지 않습니다.'),
+    meta?.index_proposed && el('p', {}, el('b', {}, '인덱스 제안 있음'), '쓰기 부하를 확인한 뒤 적용하세요. DDL 은 결과서에 있습니다.'),
+    meta && !metrics && el('p', {}, el('b', {}, '실측 없음'), '시간과 블록을 기록하기 전에 만든 결과서입니다. 다시 튜닝하면 기록됩니다.'),
+    !meta && el('p', {}, '판정과 숫자를 따로 남기기 전에 만든 결과서입니다. 내용은 결과서에서 볼 수 있습니다.'),
+    result?.sets > 0 && el('p', {}, `${result.state === 'same' ? '결과 모두 같음' : '결과 같음'} ${result.same}/${result.sets}${result.partial > 0 ? ` · 부분 비교 ${result.partial}` : ''}${cost ? ` · 예상 비용 ${num(cost.before)} → ${num(cost.after)} (실측 아님)` : ''}`),
+    el('p', {}, `${when(row.at)}${memo ? ` · ${memo}` : ''}`),
+  ]
+  const detail = () =>
     el(
       'div',
-      { class: 'c2' },
-      el('div', { class: 'l1' }, el('span', { class: 'tgt', title: meta.kind ?? '' }, meta.target), el('span', { class: 'when' }, when(row.at))),
-      el('div', { class: 'l2' }, nums, el('span', { class: 'acts' }, evidence, remove)),
-      delBox,
-      !ok && meta.cause && el('div', { class: 'reason' }, el('div', {}, el('span', { class: 'at' }, meta.cause.title)), el('span', { class: 'msg' }, meta.cause.text)),
-      meta.index_proposed && el('p', { class: 'note warn' }, el('b', {}, '인덱스 제안이 있습니다'), ' — 쓰기 부하 확인 뒤에 적용하세요. 결과서에 DDL 이 있습니다.'),
+      { class: metrics ? 'dt' : 'dt solo' },
+      metrics && metricLines(metrics, hold),
+      el('div', { class: 'about' }, about()),
+      del?.phase === 'error' && inlineError({ title: '삭제하지 못했습니다', text: del.text }),
+      del && del.phase !== 'error' ? deleteBox(row, label, del) : el('div', { class: 'ft' }, evidence('rep2', '결과서 보기', 'btn tint'), el('button', { type: 'button', class: 'btn quiet', 'data-fk': `del:${id}`, disabled: state.del?.phase === 'busy', 'aria-label': `${label} 결과서 삭제`, onclick: () => askDelete(id) }, '삭제')),
+    )
+  return el(
+    'li',
+    { class: open ? 'r open' : 'r' },
+    el(
+      'div',
+      { class: 'row' },
+      verdictMark(meta?.verdict, !!metrics),
+      el(
+        'div',
+        { class: 'who' },
+        el('button', { type: 'button', class: 'tg', 'data-nav': '', 'data-fk': `row:${id}`, 'aria-expanded': String(open), title: label, onclick: toggle }, el('span', {}, el('span', { class: 'sr' }, hold ? '적용 보류 ' : meta ? '개선 성공 ' : '판정 없음 '), name, mark && el('span', { class: `new${state.markFade ? ' fade' : ''}` }, mark))),
+        el('div', { class: 'sub' }, group && el('span', { class: 'w' }, group), el('span', { class: 'd' }, group && '\u00a0· ', dayLabel(row.at), el('span', { class: 'clk' }, ` ${clock(row.at)}`)), memo && el('span', { class: 'memo' }, `\u00a0· ${memo}`), el('span', { class: 'nr' }, values.near)),
+      ),
+      values.cells,
+      evidence('rep', '결과서', 'lk'),
+      icon('down', 'cv'),
+      hold && meta.cause ? el('div', { class: 'todo' }, el('b', {}, '보류'), meta.cause.title) : meta?.index_proposed && el('div', { class: 'todo' }, el('b', { class: 'ix' }, '인덱스 제안 있음')),
     ),
+    open && detail(),
   )
 }
 
 function historyCard() {
   const list = state.list
   const rows = list?.rows ?? []
-  const holds = rows.filter((row) => row.meta?.verdict === 'hold').length
-  const oks = rows.filter((row) => row.meta?.verdict === 'ok').length
-  const olds = rows.filter((row) => !row.meta).length
-  let tools
+  const count = (verdict) => rows.filter((row) => row.meta?.verdict === verdict).length
+  let bar
   let body
   if (!list && state.listError) {
     body = el('div', { class: 'empty' }, el('div', { class: 'errbox', role: 'alert' }, el('b', {}, '튜닝 이력을 읽지 못했습니다'), el('p', {}, el('code', {}, REPORTS), ` 폴더를 읽는 중 오류가 났습니다 — ${state.listError}. 확인한 뒤 다시 읽으세요.`), el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', 'data-fk': 'reread', onclick: () => void readReports() }, icon('retry'), '다시 읽기'))))
@@ -919,31 +1047,26 @@ function historyCard() {
   } else if (rows.length === 0) {
     body = el('div', { class: 'empty' }, el('b', {}, '아직 튜닝한 SQL 이 없습니다'), el('p', {}, '대화에서 튜닝하려는 쿼리를 알려 주면 AI 가 원본과 고친 SQL 의 실행 계획 · 결과를 비교하고 결과서를 만듭니다. 끝난 튜닝이 여기에 한 줄씩 쌓입니다.'), el('div', { class: 'ex' }, el('span', {}, '이렇게 말해 보세요'), el('code', {}, 'OrderMapper.selectOrdersByDay 튜닝해 줘')), el('p', { class: 'note', style: 'margin:2px 0 0' }, '연결과 표준이 위에서 준비됐는지 먼저 확인하세요.'))
   } else {
-    let shown = state.filter === 'hold' ? rows.filter((row) => row.meta?.verdict === 'hold') : rows.slice()
+    let shown = state.filter === 'all' ? rows.slice() : rows.filter((row) => row.meta?.verdict === state.filter)
     if (state.sort === 'hold') shown = [...shown.filter((row) => row.meta?.verdict === 'hold'), ...shown.filter((row) => row.meta?.verdict !== 'hold')]
-    const pick = (key, value) => () => ((state[key] = value), render(), document.querySelector(`[data-fk="${key}:${value}"]`)?.focus())
-    const seg = (key, value, label, count, cls) => el('button', { type: 'button', class: cls, 'data-fk': `${key}:${value}`, 'aria-pressed': String(state[key] === value), onclick: pick(key, value) }, label, count !== undefined && el('b', {}, String(count)))
-    tools = [
-      freshView(),
-      el(
-        'div',
-        { class: 'tools' },
-        el('div', { class: 'seg', role: 'group', 'aria-label': '보기' }, seg('filter', 'all', '전체', rows.length), seg('filter', 'hold', '보류만', holds, 'bad')),
-        el('div', { class: 'sortwrap' }, el('span', { class: 'lbl' }, '정렬'), el('div', { class: 'seg', role: 'group', 'aria-label': '정렬' }, seg('sort', 'recent', '최근 순'), seg('sort', 'hold', '보류 먼저'))),
-      ),
-    ]
+    const tab = (value, label, total, mark) => el('button', { type: 'button', 'data-fk': `filter:${value}`, 'aria-pressed': String(state.filter === value), onclick: () => ((state.filter = value), render()) }, mark, `${label} ${total}`)
+    bar = el(
+      'div',
+      { class: 'bar' },
+      el('div', { class: 'tabs', role: 'group', 'aria-label': '보기' }, tab('all', '전체', rows.length), tab('ok', '성공', count('ok'), verdictMark('ok')), tab('hold', '보류', count('hold'), verdictMark('hold'))),
+      el('select', { class: 'sort', 'data-fk': 'sort', 'aria-label': '정렬', onchange: (event) => ((state.sort = event.target.value), render()) }, [['recent', '최근 순'], ['hold', '보류 먼저']].map(([value, label]) => el('option', { value, selected: state.sort === value }, label))),
+    )
     body = [
-      shown.length > 0 ? el('ul', { class: 'list', 'aria-label': '튜닝 이력' }, shown.map(reportRow)) : el('div', { class: 'empty' }, el('b', {}, '보류된 튜닝이 없습니다'), el('p', {}, '목록에 있는 튜닝은 모두 판정이 났습니다.')),
+      shown.length > 0 ? el('ul', { class: 'list', 'aria-label': '튜닝 이력' }, shown.map(reportRow)) : el('div', { class: 'empty' }, el('b', {}, state.filter === 'hold' ? '보류된 튜닝이 없습니다' : '개선에 성공한 튜닝이 없습니다'), el('p', {}, '[전체] 를 누르면 다른 결과를 볼 수 있습니다.')),
       state.openError && el('div', { class: 'listnote' }, inlineError(state.openError)),
       list.total > rows.length && el('p', { class: 'listnote' }, `최근 ${rows.length}건만 보입니다 · 폴더에는 ${list.total}건이 있습니다.`),
       list.truncated && el('p', { class: 'listnote' }, '폴더 항목이 많아 일부만 읽었습니다 — 가장 최근 결과서가 빠졌을 수 있습니다.'),
     ]
   }
-  const sum = list && rows.length > 0 && el('div', { class: 'sumline' }, holds > 0 && el('span', { class: 'chip warn' }, `적용 보류 ${holds}`), oks > 0 && el('span', {}, `개선 성공 ${oks}`), olds > 0 && el('span', {}, `이전 결과서 ${olds}`))
-  return el('section', { class: state.readFailed ? 'card stale' : 'card', 'aria-labelledby': 'hist-t' }, el('div', { class: 'ch' }, el('h2', { id: 'hist-t' }, '튜닝 이력'), sum), tools, body)
+  return el('section', { class: state.readFailed ? 'card hist stale' : 'card hist', 'aria-labelledby': 'hist-t' }, el('div', { class: 'hd' }, el('h2', { id: 'hist-t' }, '튜닝 이력'), freshView()), bar, body)
 }
 
-/** ↑↓ 는 위 · 아래 줄의 [결과서 보기] 로 */
+/** ↑↓ 는 위 · 아래 줄로 */
 addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
   const here = event.target?.closest?.('[data-nav]')

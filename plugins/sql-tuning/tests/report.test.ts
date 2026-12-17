@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildMeta, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, median, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
+import { buildMeta, compareMetrics, pct, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, median, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
 import type { ReportInput } from '../server/report.ts'
 import { createTools } from '../server/tools.ts'
 import type { Adapter } from '../server/types.ts'
@@ -27,7 +27,7 @@ describe('결과서 렌더러', () => {
     const html = render(win)
     expect(html).toContain('개선 성공')
     expect(html).toContain('결과 동일 확인')
-    expect(html).toContain('비용 4,210')
+    expect(html).toContain('<span class="was">시간 1,611</span>') // 맨 앞 한 줄은 실측 — 비용은 예상값이라 칸에만
     expect(html).toContain('3 / 3')
     expect(html).toContain('제안만 · 실행하지 않음')
     expect(html).toContain('확인 못 함') // 예상 효과 — 수치를 지어내지 않는다
@@ -47,7 +47,7 @@ describe('결과서 렌더러', () => {
     const html = render(withBlocks)
     expect(html).toContain('읽은 블록 (중앙값)')
     expect(html).toContain('<span class="was">33,551</span> <span class="arrow">→</span> 6</dd>')
-    expect(html).toContain('100% 줄어듦 · 시간 1,611 → 88ms')
+    expect(html).toContain('99.9% 줄어듦 · 시간 1,611 → 88ms')
     expect(html).toContain('33,551 블록')
     expect(html).not.toContain('<dt>실측 시간 (중앙값)</dt>')
     expect(render(win)).toContain('<dt>실측 시간 (중앙값)</dt>')
@@ -209,6 +209,32 @@ describe('결과서 렌더러', () => {
     for (const word of ['0행', '결론: hold', '세 갈래', '분리']) expect(html).toContain(`<strong>${word}</strong>`)
     expect(html).toContain('<code>a**b</code>')
     expect(html).toContain('<strong>&lt;b&gt;x&lt;/b&gt;</strong>')
+  })
+
+  it('디스크 · PGA · Temp — 둘째 줄 칸과 meta.json 에, 모든 묶음에 있을 때만', () => {
+    const side = (ms: number, extra = {}) => ({ rows: 1, checksum: 's', ms, ...extra })
+    const before = { buffers: 152300, disk: 14177, pgaKb: 43264, tempKb: 32768 }
+    const input: ReportInput = { ...win, cost: { before: 15945, after: 198001 }, compare: [{ label: 'x', original: side(1840, before), candidate: side(12, { buffers: 410, disk: 0, pgaKb: 96, tempKb: 0 }) }] }
+    const html = render(input)
+    expect(html).toContain('<span class="was">읽은 블록 152,300</span>')
+    expect(html).toContain('<span class="was">14,177</span> <span class="arrow">→</span> 0')
+    expect(html).toContain('캐시 적중 90.7% → 100%')
+    expect(html).toContain('<span class="was">42.3MB</span> <span class="arrow">→</span> 96KB')
+    expect(html).toContain('<span class="was">32MB</span> <span class="arrow">→</span> 0<')
+    expect(html).toContain('예상값은 늘었지만 실측으로 판단했습니다') // 비용이 늘어난 성공을 "+1142%" 로 크게 보이지 않는다
+    expect(buildMeta(input, 'id', at, []).metrics).toEqual({ ms: { before: 1840, after: 12 }, buffers: { before: 152300, after: 410 }, disk: { before: 14177, after: 0 }, pgaKb: { before: 43264, after: 96 }, tempKb: { before: 32768, after: 0 } })
+    // 한 묶음이라도 없으면 그 지표는 없는 것 — 하나도 없으면 줄 자체가 없다
+    expect(compareMetrics([...input.compare, { label: 'y', original: side(1), candidate: side(1) }])).toEqual({ ms: { before: 920.5, after: 6.5 } })
+    expect(render(win)).not.toContain('readout more')
+  })
+
+  it('줄어든 비율 — 남은 것이 있으면 100% 라고 쓰지 않는다', () => {
+    expect([pct(152300, 410), pct(1000000, 1), pct(14177, 0), pct(200, 100), pct(0, 5)]).toEqual([99.7, 99.9, 100, 50, 0])
+  })
+
+  it('입력 검사 — disk · pga_kb · temp_kb 를 읽는다(0 도 값이다)', () => {
+    const parsed = parseReport({ ...win, compare: [{ label: 'x', original: { rows: 1, checksum: 's', ms: 1, disk: 5, pga_kb: 10, temp_kb: 0 }, candidate: { rows: 1, checksum: 's', ms: 1 } }] })
+    expect(parsed.ok && parsed.input.compare[0]!.original).toEqual({ rows: 1, checksum: 's', ms: 1, disk: 5, pgaKb: 10, tempKb: 0 })
   })
 
   it('중앙값 — 짝수 개의 평균을 정수로 반올림하지 않는다(0.5ms 가 1 로 보이지 않게)', () => {

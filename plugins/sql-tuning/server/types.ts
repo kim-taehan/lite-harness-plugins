@@ -89,6 +89,12 @@ export interface RunStats {
   ms: number
   /** 읽은 블록(논리 읽기) — Oracle 만 */
   buffers?: number
+  /** 디스크에서 읽은 블록(물리 읽기) — Temp 에서 되읽은 것은 뺀다 */
+  disk?: number
+  /** 정렬 · 해시 작업이 쓴 메모리(PGA) 합, KB */
+  pgaKb?: number
+  /** 메모리가 모자라 Temp 로 넘친 크기 합, KB — 0 이면 넘치지 않았다 */
+  tempKb?: number
   /** compare 가 같은 바인드로 여러 번 돌렸는데 결과가 회마다 달랐다 */
   unstable?: boolean
   /** 행 수 상한에서 멈췄다 — 체크섬은 앞부분만 */

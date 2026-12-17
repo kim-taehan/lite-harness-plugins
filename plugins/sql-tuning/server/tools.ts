@@ -40,7 +40,7 @@ const BINDS_ARG = { description: 'Bind values — an array for positional (:1, :
 
 const RUN_SIDE = {
   type: 'object',
-  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' }, buffers: { type: 'number', description: 'Buffers from compare, as printed. Always copy them when compare printed them — they are the main measure on Oracle.' } },
+  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' }, buffers: { type: 'number', description: 'Buffers from compare, as printed. Always copy them when compare printed them — they are the main measure on Oracle.' }, disk: { type: 'number', description: 'Disk reads (blocks) from compare, as printed. Copy when printed, also 0.' }, pga_kb: { type: 'number', description: 'pga from compare in KB. Copy when printed, also 0.' }, temp_kb: { type: 'number', description: 'temp from compare in KB. Copy when printed, also 0.' } },
   required: ['rows', 'checksum', 'ms'],
 }
 const PLAN_SIDE = { type: 'object', properties: { op: { type: 'string', description: 'Plan operation as printed, e.g. TABLE ACCESS FULL ORDERS.' }, detail: { type: 'string', description: 'Rows and cost as printed, e.g. "1,800,000 rows, cost 3,940".' } }, required: ['op'] }
@@ -236,12 +236,18 @@ export const COMPARE_ROUNDS = 3
 
 const median = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!
 
-/** 같은 쿼리를 여러 번 잰 값 하나로 — 시간 · 버퍼는 중앙값, 결과가 회마다 다르면 unstable */
+/** 못 읽을 수 있는 지표(V$ 권한이 없을 때) — 모든 회에 있을 때만 값으로 친다 */
+const OPTIONAL_METRICS = ['buffers', 'disk', 'pgaKb', 'tempKb'] as const
+
+/** 같은 쿼리를 여러 번 잰 값 하나로 — 시간 · 지표는 중앙값, 결과가 회마다 다르면 unstable */
 function summarize(runs: RunStats[]): RunStats {
-  const { buffers: _buffers, ...last } = runs[runs.length - 1]!
-  const buffers = runs.every((run) => run.buffers !== undefined) ? median(runs.map((run) => run.buffers!)) : undefined
+  const last = { ...runs[runs.length - 1]! }
+  for (const key of OPTIONAL_METRICS) {
+    if (runs.every((run) => run[key] !== undefined)) last[key] = median(runs.map((run) => run[key]!))
+    else delete last[key]
+  }
   const unstable = runs.some((run) => run.checksum !== last.checksum || run.rows !== last.rows)
-  return { ...last, ms: median(runs.map((run) => run.ms)), ...(buffers !== undefined && { buffers }), ...(unstable && { unstable }) }
+  return { ...last, ms: median(runs.map((run) => run.ms)), ...(unstable && { unstable }) }
 }
 
 /** 데우기 한 번씩(재지 않음) → 번갈아(원래 먼저 · 후보 먼저) COMPARE_ROUNDS 번 → 중앙값. 먼저 돈 쪽만 하드 파스 · 디스크 읽기를 떠안지 않게 */
@@ -270,7 +276,7 @@ export interface CompareRow {
   candidate: RunStats
 }
 
-const stat = (run: RunStats): string => `${num(run.rows)}${run.partial ? '+' : ''} rows · ${run.ms}ms${run.buffers !== undefined ? ` · ${num(run.buffers)} buffers` : ''}${run.checksum ? ` · sum ${run.checksum.slice(0, 8)}` : ''}`
+const stat = (run: RunStats): string => `${num(run.rows)}${run.partial ? '+' : ''} rows · ${run.ms}ms${run.buffers !== undefined ? ` · ${num(run.buffers)} buffers` : ''}${run.disk !== undefined ? ` · ${num(run.disk)} disk` : ''}${run.pgaKb !== undefined ? ` · pga ${run.pgaKb}KB` : ''}${run.tempKb !== undefined ? ` · temp ${run.tempKb}KB` : ''}${run.checksum ? ` · sum ${run.checksum.slice(0, 8)}` : ''}`
 
 export function formatCompare(rows: CompareRow[]): string {
   const lines = ['Comparison (both queries were executed; rows discarded, only counts and checksums kept):', '', 'binds | original | candidate | same result']
@@ -291,7 +297,7 @@ export function formatCompare(rows: CompareRow[]): string {
   if (rows.some((row) => row.original.unstable || row.candidate.unstable)) lines.push('', 'WARNING: a query returned different results on repeated runs with the same binds (for example ROWNUM or paging without a unique ORDER BY, or SYSDATE). The result check cannot be trusted until that query is deterministic.')
   if (rows.some((row) => row.original.partial || row.candidate.partial)) lines.push('', 'NOTE: a run stopped at the row cap, so the result check covers only the first rows. Do not accept the candidate on a partial set: pick binds that return fewer rows, or say so in limits.')
   if (rows.some((row) => row.original.ordered !== undefined && row.candidate.ordered !== undefined && row.original.ordered !== row.candidate.ordered && row.original.checksum === row.candidate.checksum)) lines.push('', 'NOTE: same rows, different row order. This matters when the query has ORDER BY or paging — then the candidate is not equivalent.')
-  lines.push('', `Each query ran once to warm up (not measured), then ${COMPARE_ROUNDS} times alternating which runs first; ms and buffers are the median. Timings include fetching all rows; buffers (Oracle) are the steadier measure.`)
+  lines.push('', `Each query ran once to warm up (not measured), then ${COMPARE_ROUNDS} times alternating which runs first; every number is the median. Timings include fetching all rows; buffers are the steadier measure. disk = blocks read from disk even after the warm-up (0 = served from cache), pga = sort/hash memory, temp = spilled to disk (0 = fitted in memory).`)
   return lines.join('\n')
 }
 

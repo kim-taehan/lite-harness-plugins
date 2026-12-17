@@ -17,7 +17,7 @@ export type Level = 'low' | 'medium' | 'high' | 'unknown'
 export type RuleStatus = 'applied' | 'already' | 'failed' | 'not_fixed'
 export interface PlanSide { op: string; detail?: string }
 /** buffers — compare 가 찍은 논리 읽기(블록). Oracle 판단의 첫 기준 */
-export interface RunSide { rows: number; checksum: string; ms: number; buffers?: number }
+export interface RunSide { rows: number; checksum: string; ms: number; buffers?: number; disk?: number; pgaKb?: number; tempKb?: number }
 export type ComboResult = 'better' | 'same' | 'worse'
 /** 동적 쿼리 조건 조합 하나의 전후 결과 — compare 세트와 별개로 조합마다 한 줄 */
 export interface Combination { label: string; result: ComboResult; note?: string }
@@ -155,7 +155,10 @@ function runSide(c: Check, o: Record<string, unknown>, key: string, at: string):
   const ms = c.num(side, 'ms', `${at}${key}.`, true)
   const checksum = c.str(side, 'checksum', `${at}${key}.`, true, 100)
   const buffers = c.num(side, 'buffers', `${at}${key}.`, false)
-  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum, ...(buffers !== undefined && { buffers }) }
+  const disk = c.num(side, 'disk', `${at}${key}.`, false)
+  const pgaKb = c.num(side, 'pga_kb', `${at}${key}.`, false)
+  const tempKb = c.num(side, 'temp_kb', `${at}${key}.`, false)
+  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum, ...(buffers !== undefined && { buffers }), ...(disk !== undefined && { disk }), ...(pgaKb !== undefined && { pgaKb }), ...(tempKb !== undefined && { tempKb }) }
 }
 
 function planSide(c: Check, o: Record<string, unknown>, key: string, at: string): PlanSide | undefined {
@@ -650,7 +653,12 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
 `
 
 const fmt = (n: number): string => n.toLocaleString('en-US')
-const pct = (from: number, to: number): number => (from === 0 ? 0 : Math.round(((from - to) / from) * 100))
+/** 줄어든 비율(%) — 남은 것이 있는데 100 으로 반올림되면 소수 한 자리(99.7), 0 이 됐을 때만 100 */
+export const pct = (from: number, to: number): number => {
+  if (from === 0) return 0
+  const drop = ((from - to) / from) * 100
+  return to > 0 && drop >= 99 ? Math.min(Math.round(drop * 10) / 10, 99.9) : Math.round(drop)
+}
 /** 중앙값 — 짝수 개면 가운데 두 값의 평균. step 단위로 반올림한다(시간은 0.1ms, 블록은 1) */
 export const median = (values: number[], step = 1): number => {
   const sorted = [...values].sort((x, y) => x - y)
@@ -660,6 +668,22 @@ export const median = (values: number[], step = 1): number => {
   const units = Math.round(value / step)
   return step < 1 ? units / Math.round(1 / step) : units * step
 }
+export interface Metric { before: number; after: number }
+/** 원래 → 고친 SQL 의 지표 — 시간은 늘 있고, 나머지는 모든 바인드 묶음에 있을 때만 */
+export interface Metrics { ms: Metric; buffers?: Metric; disk?: Metric; pgaKb?: Metric; tempKb?: Metric }
+export function compareMetrics(sets: CompareSet[]): Metrics {
+  const of = (key: 'buffers' | 'disk' | 'pgaKb' | 'tempKb'): Metric | undefined =>
+    sets.every((set) => set.original[key] !== undefined && set.candidate[key] !== undefined)
+      ? { before: median(sets.map((set) => set.original[key]!)), after: median(sets.map((set) => set.candidate[key]!)) }
+      : undefined
+  const [buffers, disk, pgaKb, tempKb] = [of('buffers'), of('disk'), of('pgaKb'), of('tempKb')]
+  return {
+    ms: { before: median(sets.map((set) => set.original.ms), 0.1), after: median(sets.map((set) => set.candidate.ms), 0.1) },
+    ...(buffers && { buffers }), ...(disk && { disk }), ...(pgaKb && { pgaKb }), ...(tempKb && { tempKb }),
+  }
+}
+/** KB → 사람이 읽는 크기 */
+const size = (kb: number): string => (kb === 0 ? '0' : kb >= 1024 ? `${fmt(Math.round((kb / 1024) * 10) / 10)}MB` : `${fmt(kb)}KB`)
 const pad = (value: number): string => String(value).padStart(2, '0')
 const DB_LABEL = { oracle: 'Oracle' } as const
 const LEVEL: Record<Level, [string, string]> = { low: ['낮음', 'ok'], medium: ['보통', 'warn'], high: ['높음', 'bad'], unknown: ['확인 못 함', 'off'] }
@@ -681,13 +705,12 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const ok = input.verdict === 'ok'
   const dbName = DB_LABEL[input.db]
   const differing = input.compare.filter((set) => !same(set))
-  const t0 = median(input.compare.map((set) => set.original.ms), 0.1)
-  const t1 = median(input.compare.map((set) => set.candidate.ms), 0.1)
+  const metrics = compareMetrics(input.compare)
+  const { before: t0, after: t1 } = metrics.ms
   const sameCount = input.compare.length - differing.length
   // 모든 세트에 buffers 가 있으면 첫 칸은 읽은 블록(Oracle 판단 기준), 시간은 그 아래 줄로
-  const blocks = input.compare.every((set) => set.original.buffers !== undefined && set.candidate.buffers !== undefined)
-  const b0 = blocks ? median(input.compare.map((set) => set.original.buffers!)) : 0
-  const b1 = blocks ? median(input.compare.map((set) => set.candidate.buffers!)) : 0
+  const blocks = metrics.buffers !== undefined
+  const { before: b0, after: b1 } = metrics.buffers ?? { before: 0, after: 0 }
 
   const head = `<header class="head">
     <div class="eyebrow"><span class="lbl">SQL 튜닝 최종 결과서</span>${input.kind ? `<span class="chip off">${clean(input.kind)}</span>` : ''}</div>
@@ -703,11 +726,13 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const speed = t1 <= t0 ? `${pct(t0, t1)}% 빨라짐` : `${pct(t1, t0)}% 느려짐`
   const costCell = input.cost
     ? ok
-      ? `<div><dt>비용 변화</dt><dd>${input.cost.after <= input.cost.before ? '−' : '+'}${Math.abs(pct(input.cost.before, input.cost.after))}<small>%</small></dd><span class="sub">실행계획 예상값</span></div>`
+      ? input.cost.after <= input.cost.before
+        ? `<div><dt>비용 변화</dt><dd>−${pct(input.cost.before, input.cost.after)}<small>%</small></dd><span class="sub">실행계획 예상값</span></div>`
+        : `<div><dt>비용 (예상)</dt><dd class="dim"><span class="was">${fmt(input.cost.before)}</span> <span class="arrow">→</span> ${fmt(input.cost.after)}</dd><span class="sub">예상값은 늘었지만 실측으로 판단했습니다</span></div>`
       : `<div><dt>비용 (예상)</dt><dd class="dim"><span class="was">${fmt(input.cost.before)}</span> <span class="arrow">→</span> ${fmt(input.cost.after)}</dd><span class="sub">참고 — 개선으로 세지 않음</span></div>`
     : '<div><dt>비용 (예상)</dt><dd class="dim">-</dd><span class="sub">확인 못 함 — 실행계획 비용이 없습니다</span></div>'
   const line = ok
-    ? `${input.cost ? `<span class="was">비용 ${fmt(input.cost.before)}</span><span class="arrow">→</span><span class="now">${fmt(input.cost.after)}</span>` : `<span class="was">시간 ${fmt(t0)}</span><span class="arrow">→</span><span class="now">${fmt(t1)}ms</span>`}<span class="sep">·</span><span class="good">결과 동일 확인</span>`
+    ? `${blocks ? `<span class="was">읽은 블록 ${fmt(b0)}</span><span class="arrow">→</span><span class="now">${fmt(b1)}</span>` : `<span class="was">시간 ${fmt(t0)}</span><span class="arrow">→</span><span class="now">${fmt(t1)}ms</span>`}<span class="sep">·</span><span class="good">결과 동일 확인</span>`
     : `<span class="stop">적용 보류</span><span class="sep">·</span><span class="mute">${differing.length ? '결과가 달라졌습니다' : clean(input.cause?.title ?? '')}</span>`
   const next = ok
     ? '코드에는 아직 반영하지 않았습니다. 고친 SQL 을 코드에 옮긴 뒤 테스트로 확인하세요.'
@@ -737,11 +762,23 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     ${input.overview.sections.map((part) => `<div class="ovs"><h3>${clean(part.title)}</h3>${prose(part.text)}${part.code ? `<pre class="raw">${clean(part.code)}</pre>` : ''}</div>`).join('')}
   </section>`
     : ''
+  // 둘째 줄 — 디스크 · PGA · Temp. 세 지표는 함께 읽히므로 하나도 없으면(옛 compare · V$ 권한 없음) 줄을 뺀다
+  const extra = (label: string, metric: Metric | undefined, show: (value: number) => string, note = ''): string => {
+    if (!metric) return `<div><dt>${label}</dt><dd class="dim">-</dd><span class="sub">확인 못 함</span></div>`
+    const change = metric.before === metric.after ? '변화 없음' : metric.before === 0 ? '새로 생김' : metric.after < metric.before ? `${pct(metric.before, metric.after)}% 줄어듦` : `${pct(metric.before, metric.after) * -1}% 늘어남`
+    return `<div><dt>${label}</dt><dd class="${ok ? '' : 'dim'}"><span class="was">${show(metric.before)}</span> <span class="arrow">→</span> ${show(metric.after)}</dd><span class="sub ${ok && metric.after < metric.before ? 'ok' : ''}">${change}${note}</span></div>`
+  }
+  const hit = (disk: number, buffers: number): string => (buffers === 0 ? '-' : `${Math.round(Math.max(0, 1 - disk / buffers) * 1000) / 10}%`)
+  const cells2 = metrics.disk || metrics.pgaKb || metrics.tempKb
+    ? `<dl class="readout more">${extra('디스크 읽기 (블록)', metrics.disk, fmt, metrics.disk && metrics.buffers ? ` · 캐시 적중 ${hit(metrics.disk.before, b0)} → ${hit(metrics.disk.after, b1)}` : '')}
+    ${extra('PGA (정렬 · 해시)', metrics.pgaKb, size)}
+    ${extra('Temp 사용', metrics.tempKb, size)}</dl>`
+    : ''
   const verdict = `<section class="verdict" aria-label="한 줄 결론">
     <div class="state">${ok ? '<span class="chip ok">개선 성공</span>' : '<span class="chip bad">적용 보류</span>'}<span>${ok ? (input.index ? '인덱스는 만들지 않았고, 제안만 합니다' : '인덱스는 만들지 않았고, SQL 만 고쳤습니다') : '원래 SQL 은 그대로 둡니다'}</span></div>
     <p class="line">${line}</p>
     <p class="next">${next}</p>
-    <dl class="readout">${cells}</dl>
+    <dl class="readout">${cells}</dl>${cells2}
   </section>`
 
   const rows = diffLines(scrub(input.original_sql, hide), scrub(input.candidate_sql, hide))
@@ -795,7 +832,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const cmp = `<section class="sec long" aria-labelledby="s5"><div class="h"><h2 id="s5"><span class="no">05</span>결과 동일 확인</h2><span class="meta">바인드 값 ${input.compare.length}개로 원래 · 고친 SQL 을 실제로 실행 (compare)</span></div>
     ${comboTable}<table class="cmp"><thead><tr class="g"><th class="set" rowspan="2" style="text-align:left">바인드 값</th><th colspan="3">원래</th><th colspan="3" class="sep">고친 SQL</th><th rowspan="2" class="sep">결과</th></tr>
       <tr class="s"><th>행 수</th><th>체크섬</th><th>시간</th><th class="sep">행 수</th><th>체크섬</th><th>시간</th></tr></thead><tbody>${cmpRows}</tbody></table>
-    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간 · 읽은 블록만 기록합니다. 시간 · 블록은 데우기 뒤 반복 실행의 중앙값입니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p>${cause}</section>`
+    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간 · 읽은 블록 · 디스크 · PGA · Temp 만 기록합니다. 모두 데우기 뒤 반복 실행의 중앙값이라, 디스크 읽기가 0 이면 캐시에서 다 읽었다는 뜻입니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p>${cause}</section>`
 
   const indexSec = (): string => {
     const i = input.index
@@ -881,6 +918,8 @@ export interface ReportMeta {
   db: 'oracle'
   verdict: Verdict
   cost?: { before: number; after: number }
+  /** 바인드 묶음들의 중앙값 — 0.17.0 부터. 옛 결과서에는 없다 */
+  metrics?: Metrics
   compare: { sets: number; same: number; partial: number }
   cause?: { title: string; text: string }
   index_proposed: boolean
@@ -901,6 +940,7 @@ export function buildMeta(input: ReportInput, id: string, at: Date, hide: string
     db: input.db,
     verdict: input.verdict,
     ...(input.cost && { cost: input.cost }),
+    metrics: compareMetrics(input.compare),
     compare: { sets: input.compare.length, same: input.compare.filter(same).length, partial: input.compare.filter((set) => set.partial === true).length },
     ...(input.cause && { cause: { title: clean(input.cause.title, 160), text: clean(input.cause.text, 300) } }),
     index_proposed: input.index !== undefined,
