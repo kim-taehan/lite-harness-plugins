@@ -84,6 +84,7 @@ describe('도구', () => {
   it('top_queries — 기준 검사, 공백을 접은 SQL', async () => {
     const tools = toolsOf(fakeAdapter())
     expect(await tools['top_queries']!.run({ by: 'size' })).toMatchObject({ isError: true })
+    expect((await tools['top_queries']!.run({ by: 'total' })).text).toContain('Top 1 queries by total')
     expect((await tools['top_queries']!.run({})).text).toContain('3120.0 31200 10 | SELECT * FROM orders')
   })
 

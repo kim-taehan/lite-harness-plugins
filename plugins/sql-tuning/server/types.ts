@@ -120,7 +120,8 @@ export interface ImpactInfo {
   indexUsage?: { name: string; uses: number; lastUsed?: string }[]
 }
 
-export type TopBy = 'elapsed' | 'cpu' | 'executions'
+/** elapsed — 1회 평균 시간, total — 전체 시간(실행 횟수 × 평균, 총 부하), cpu — 전체 CPU, executions — 실행 횟수 */
+export type TopBy = 'elapsed' | 'total' | 'cpu' | 'executions'
 
 /** DB 하나 — 접속은 어댑터가 쥐고 다시 쓴다. 문장 검사(guard.ts)는 도구가 먼저 한다 */
 export interface Adapter {
@@ -147,6 +148,8 @@ export interface AdapterOptions {
   pool?: number
   /** 스키마 없는 이름을 찾을 기본 스키마 — 애플리케이션 SQL(매퍼 등)은 보통 테이블 이름만 쓴다 (Oracle CURRENT_SCHEMA) */
   schema?: string
+  /** Oracle Instant Client 폴더 — 있으면 thick 모드(11g 용). 없으면 thin 모드(12.1 이상) */
+  oracleClient?: string
 }
 
 /** 스키마 이름 — 글자 · 숫자 · _ · $ · # 만 (세션 설정 문장에 넣는다) */

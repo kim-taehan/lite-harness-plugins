@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildMeta, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
+import { buildMeta, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, median, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
 import type { ReportInput } from '../server/report.ts'
 import { createTools } from '../server/tools.ts'
 import type { Adapter } from '../server/types.ts'
@@ -38,6 +38,20 @@ describe('결과서 렌더러', () => {
     expect(html).not.toMatch(/<script|https?:\/\/|<link|<img/)
     expect(html).toContain('prefers-color-scheme:dark')
     expect(html).toContain('@media print')
+  })
+
+  it('buffers 가 있으면 첫 칸은 읽은 블록(중앙값), 표에도 블록 — 없으면 시간 칸 그대로', () => {
+    const withBlocks = { ...win, compare: win.compare.map((set, at) => ({ ...set, original: { ...set.original, buffers: [33551, 40000, 30000][at]! }, candidate: { ...set.candidate, buffers: [6, 9, 3][at]! } })) }
+    const parsed = parseReport(JSON.parse(JSON.stringify(withBlocks)) as Record<string, unknown>)
+    expect(parsed.ok && parsed.input.compare[0]!.original.buffers).toBe(33551)
+    const html = render(withBlocks)
+    expect(html).toContain('읽은 블록 (중앙값)')
+    expect(html).toContain('<span class="was">33,551</span> <span class="arrow">→</span> 6</dd>')
+    expect(html).toContain('100% 줄어듦 · 시간 1,611 → 88ms')
+    expect(html).toContain('33,551 블록')
+    expect(html).not.toContain('<dt>실측 시간 (중앙값)</dt>')
+    expect(render(win)).toContain('<dt>실측 시간 (중앙값)</dt>')
+    expect(render(win)).not.toContain('읽은 블록 (중앙값)')
   })
 
   it('적용 보류 — 판정 · 참고 표시 · 원인 · 인덱스 없음, 실패를 숨기지 않는다', () => {
@@ -181,6 +195,30 @@ describe('결과서 렌더러', () => {
     expect(html).toContain('<pre class="raw">2. TABLE ACCESS FULL COMTNADBKMANAGE  cost=2</pre>')
     expect(html).not.toContain('<script>alert(1)</script>')
     expect(html).toContain('&lt;script&gt;')
+  })
+
+  it('AI 글의 **굵게** 는 굵은 글자로 — 개요 · 원인 상자 · 변경 요지 · 구조 검토. 코드 안의 ** 와 이스케이프는 그대로', () => {
+    const html = render({
+      ...hold,
+      overview: { summary: '요약', sections: [{ title: '원인', text: '테이블이 **0행**이라 `a**b` 는 그대로. **<b>x</b>**' }] },
+      cause: { title: '보류', text: '**결론: hold** — 매퍼는 바꾸지 않음' },
+      diff_note: 'OR 을 **세 갈래**로',
+      structure_check: { result: 'found', text: '**분리** 제안' },
+    })
+    expect(html).not.toMatch(/\*\*[^*<]+\*\*/)
+    for (const word of ['0행', '결론: hold', '세 갈래', '분리']) expect(html).toContain(`<strong>${word}</strong>`)
+    expect(html).toContain('<code>a**b</code>')
+    expect(html).toContain('<strong>&lt;b&gt;x&lt;/b&gt;</strong>')
+  })
+
+  it('중앙값 — 짝수 개의 평균을 정수로 반올림하지 않는다(0.5ms 가 1 로 보이지 않게)', () => {
+    expect(median([0.5, 0.6, 0.5, 0.4], 0.1)).toBe(0.5)
+    expect(median([0.5, 0.6], 0.1)).toBe(0.6) // 0.55 → 0.1 단위 반올림
+    expect(median([3, 4])).toBe(4)
+    expect(median([7, 1, 5])).toBe(5)
+    const set = (ms: number) => ({ label: 'x', original: { rows: 1, checksum: 's', ms }, candidate: { rows: 1, checksum: 's', ms } })
+    const html = render({ ...win, cost: undefined, compare: [set(0.5), set(0.5), set(0.6), set(0.4)] })
+    expect(html).toContain('<span class="was">0.5</span> <span class="arrow">→</span> 0.5<small>ms</small>')
   })
 
   it('개요가 없으면 절을 그리지 않고, 틀린 모양은 알아듣게 거절한다', () => {

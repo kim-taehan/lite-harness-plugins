@@ -40,7 +40,7 @@ const BINDS_ARG = { description: 'Bind values — an array for positional (:1, :
 
 const RUN_SIDE = {
   type: 'object',
-  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' } },
+  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' }, buffers: { type: 'number', description: 'Buffers from compare, as printed. Always copy them when compare printed them — they are the main measure on Oracle.' } },
   required: ['rows', 'checksum', 'ms'],
 }
 const PLAN_SIDE = { type: 'object', properties: { op: { type: 'string', description: 'Plan operation as printed, e.g. TABLE ACCESS FULL ORDERS.' }, detail: { type: 'string', description: 'Rows and cost as printed, e.g. "1,800,000 rows, cost 3,940".' } }, required: ['op'] }
@@ -354,11 +354,11 @@ export function createTools(adapter: () => Promise<Adapter>, options: ToolOption
     },
     {
       name: 'top_queries',
-      description: 'List the slowest or most frequent queries recorded by the database (V$SQLAREA).',
-      inputSchema: { type: 'object', properties: { by: { type: 'string', enum: ['elapsed', 'cpu', 'executions'], default: 'elapsed' }, limit: { type: 'number', default: 10 } } },
+      description: "List the queries recorded by the database (V$SQLAREA). by: 'elapsed' = slowest per run, 'total' = most total time (executions × mean — the overall load), 'cpu' = most total CPU, 'executions' = most frequent.",
+      inputSchema: { type: 'object', properties: { by: { type: 'string', enum: ['elapsed', 'total', 'cpu', 'executions'], default: 'elapsed' }, limit: { type: 'number', default: 10 } } },
       async run(args) {
         const by = (args['by'] ?? 'elapsed') as TopBy
-        if (!['elapsed', 'cpu', 'executions'].includes(by)) return fail('by must be elapsed, cpu or executions.')
+        if (!['elapsed', 'total', 'cpu', 'executions'].includes(by)) return fail('by must be elapsed, total, cpu or executions.')
         const limit = Math.min(Math.max(Math.trunc(Number(args['limit'] ?? 10)) || 10, 1), 50)
         return { text: formatTop(await timed((db) => db.topQueries(by, limit)), by) }
       },

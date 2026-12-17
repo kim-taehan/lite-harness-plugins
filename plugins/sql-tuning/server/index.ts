@@ -22,12 +22,13 @@ async function main(): Promise<void> {
   const url = databaseUrlFromEnv(process.env)
   const options = { rowLimit: intEnv('SQL_TUNING_ROW_LIMIT', 50), timeoutMs: intEnv('SQL_TUNING_TIMEOUT_MS', 10_000), compareRows: intEnv('SQL_TUNING_COMPARE_ROWS', 100_000) }
   const schema = process.env['SQL_TUNING_SCHEMA']?.trim() || undefined
+  const oracleClient = process.env['SQL_TUNING_ORACLE_CLIENT']?.trim() || undefined
   let adapter: Adapter | undefined
   // 쉬면 연결을 닫는다(기본 5분, 0 이면 닫지 않음) — 어댑터는 다음 호출에서 다시 잇는다
   const idleMs = process.env['SQL_TUNING_IDLE_MS'] === '0' ? 0 : intEnv('SQL_TUNING_IDLE_MS', 300_000)
   // 연결 수 (기본 1) — 여럿이면 도구 호출이 연결을 하나씩 빌려 동시에 돈다
   const pool = Math.min(intEnv('SQL_TUNING_POOL', 1), 16)
-  const tools = createTools(async () => (adapter ??= adapterFor(url, { ...options, pool, ...(schema && { schema }) })), { ...options, idleMs, onIdle: async () => adapter?.close(), serial: pool <= 1, report: { databaseUrl: url } })
+  const tools = createTools(async () => (adapter ??= adapterFor(url, { ...options, pool, ...(schema && { schema }), ...(oracleClient && { oracleClient }) })), { ...options, idleMs, onIdle: async () => adapter?.close(), serial: pool <= 1, report: { databaseUrl: url } })
   // [연결 확인] — query 도구로 SELECT 1 한 번 (시간 제한 · 연결 빌리기를 같이 쓴다)
   const query = tools.find((tool) => tool.name === 'query')!
   tools.push(

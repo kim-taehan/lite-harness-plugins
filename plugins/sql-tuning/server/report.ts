@@ -16,7 +16,8 @@ export type Verdict = 'ok' | 'hold'
 export type Level = 'low' | 'medium' | 'high' | 'unknown'
 export type RuleStatus = 'applied' | 'already' | 'failed' | 'not_fixed'
 export interface PlanSide { op: string; detail?: string }
-export interface RunSide { rows: number; checksum: string; ms: number }
+/** buffers — compare 가 찍은 논리 읽기(블록). Oracle 판단의 첫 기준 */
+export interface RunSide { rows: number; checksum: string; ms: number; buffers?: number }
 export type ComboResult = 'better' | 'same' | 'worse'
 /** 동적 쿼리 조건 조합 하나의 전후 결과 — compare 세트와 별개로 조합마다 한 줄 */
 export interface Combination { label: string; result: ComboResult; note?: string }
@@ -153,7 +154,8 @@ function runSide(c: Check, o: Record<string, unknown>, key: string, at: string):
   const rows = c.num(side, 'rows', `${at}${key}.`, true)
   const ms = c.num(side, 'ms', `${at}${key}.`, true)
   const checksum = c.str(side, 'checksum', `${at}${key}.`, true, 100)
-  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum }
+  const buffers = c.num(side, 'buffers', `${at}${key}.`, false)
+  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum, ...(buffers !== undefined && { buffers }) }
 }
 
 function planSide(c: Check, o: Record<string, unknown>, key: string, at: string): PlanSide | undefined {
@@ -309,6 +311,13 @@ export function parseReport(args: Record<string, unknown>): Parsed {
 
 // ── 지우기 · 이스케이프 ───────────────────────────────────────────────────────
 
+/** 이스케이프한 AI 글의 `코드` · **굵게** → 태그. 코드 안의 ** 는 그대로 둔다 */
+export function inlineMarks(escaped: string): string {
+  return escaped
+    .split(/(`[^`]+`)/g)
+    .map((part) => (/^`[^`]+`$/.test(part) ? `<code>${part.slice(1, -1)}</code>` : part.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>')))
+    .join('')
+}
 export const esc = (text: string): string => text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const HIDDEN = '‹숨김›'
@@ -642,10 +651,14 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
 
 const fmt = (n: number): string => n.toLocaleString('en-US')
 const pct = (from: number, to: number): number => (from === 0 ? 0 : Math.round(((from - to) / from) * 100))
-const median = (values: number[]): number => {
+/** 중앙값 — 짝수 개면 가운데 두 값의 평균. step 단위로 반올림한다(시간은 0.1ms, 블록은 1) */
+export const median = (values: number[], step = 1): number => {
   const sorted = [...values].sort((x, y) => x - y)
   const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2)
+  const value = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+  // 0.1 을 곱하면 0.6000000000000001 이 되므로 1 보다 작은 단위는 나눠서 돌린다
+  const units = Math.round(value / step)
+  return step < 1 ? units / Math.round(1 / step) : units * step
 }
 const pad = (value: number): string => String(value).padStart(2, '0')
 const DB_LABEL = { oracle: 'Oracle' } as const
@@ -668,9 +681,13 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const ok = input.verdict === 'ok'
   const dbName = DB_LABEL[input.db]
   const differing = input.compare.filter((set) => !same(set))
-  const t0 = median(input.compare.map((set) => set.original.ms))
-  const t1 = median(input.compare.map((set) => set.candidate.ms))
+  const t0 = median(input.compare.map((set) => set.original.ms), 0.1)
+  const t1 = median(input.compare.map((set) => set.candidate.ms), 0.1)
   const sameCount = input.compare.length - differing.length
+  // 모든 세트에 buffers 가 있으면 첫 칸은 읽은 블록(Oracle 판단 기준), 시간은 그 아래 줄로
+  const blocks = input.compare.every((set) => set.original.buffers !== undefined && set.candidate.buffers !== undefined)
+  const b0 = blocks ? median(input.compare.map((set) => set.original.buffers!)) : 0
+  const b1 = blocks ? median(input.compare.map((set) => set.candidate.buffers!)) : 0
 
   const head = `<header class="head">
     <div class="eyebrow"><span class="lbl">SQL 튜닝 최종 결과서</span>${input.kind ? `<span class="chip off">${clean(input.kind)}</span>` : ''}</div>
@@ -697,18 +714,22 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     : differing.length
       ? '고친 SQL 을 그대로 쓰면 조회 결과가 달라집니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 코드에 반영하지 마세요.'
       : '이 고친 SQL 은 적용을 권하지 않습니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 이유는 아래 원인 상자에 있습니다.'
+  const lessBlocks = b1 <= b0 ? `${pct(b0, b1)}% 줄어듦` : `${pct(b1, b0)}% 늘어남`
+  const firstCell = blocks
+    ? `<div><dt>읽은 블록 (중앙값)</dt><dd><span class="was">${fmt(b0)}</span> <span class="arrow">→</span> ${fmt(b1)}</dd><span class="sub ${b1 <= b0 ? 'ok' : ''}">${lessBlocks} · 시간 ${fmt(t0)} → ${fmt(t1)}ms</span></div>`
+    : `<div><dt>실측 시간 (중앙값)</dt><dd><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub ${t1 <= t0 ? 'ok' : ''}">${speed}</span></div>`
   const cells = ok
-    ? `<div><dt>실측 시간 (중앙값)</dt><dd><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub ${t1 <= t0 ? 'ok' : ''}">${speed}</span></div>
+    ? `${firstCell}
     <div><dt>결과 일치</dt><dd>${sameCount} / ${input.compare.length}<small>바인드</small></dd><span class="sub ok">행 수 · 체크섬 모두 같음</span></div>
     ${costCell}`
     : `<div><dt>결과 일치</dt><dd class="${differing.length ? 'bad' : ''}">${sameCount} / ${input.compare.length}<small>바인드</small></dd><span class="sub">${differing.length ? `${differing.length}개에서 행 수 · 체크섬이 다름` : '행 수 · 체크섬은 모두 같음'}</span></div>
-    <div><dt>실측 시간 (중앙값)</dt><dd class="dim"><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub">참고 — 개선으로 세지 않음</span></div>
+    ${blocks ? `<div><dt>읽은 블록 (중앙값)</dt><dd class="dim"><span class="was">${fmt(b0)}</span> <span class="arrow">→</span> ${fmt(b1)}</dd><span class="sub">참고 — 개선으로 세지 않음 · 시간 ${fmt(t0)} → ${fmt(t1)}ms</span></div>` : `<div><dt>실측 시간 (중앙값)</dt><dd class="dim"><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub">참고 — 개선으로 세지 않음</span></div>`}
     ${costCell}`
-  /** 글 한 덩어리 → 문단 · `코드` — 빈 줄로 문단을 나누고 백틱 안은 코드 모양으로(이스케이프한 뒤에 바꾼다) */
+  /** 글 한 덩어리 → 문단 — 빈 줄로 문단을 나누고 `코드` · **굵게** 를 바꾼다(inlineMarks) */
   const prose = (text: string): string =>
     clean(text)
       .split(/\n{2,}/)
-      .map((para) => `<p>${para.trim().replace(/\n/g, '<br>').replace(/`([^`]+)`/g, '<code>$1</code>')}</p>`)
+      .map((para) => `<p>${inlineMarks(para.trim().replace(/\n/g, '<br>'))}</p>`)
       .join('')
   const overviewSec = input.overview
     ? `<section class="sec ov" aria-labelledby="s0"><div class="h"><h2 id="s0">개요</h2><span class="meta">AI 가 이번 튜닝을 정리한 글 · 숫자는 아래 절의 도구 결과가 기준</span></div>
@@ -736,7 +757,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const diff = `<section class="sec long" aria-labelledby="s3"><div class="h"><h2 id="s3"><span class="no">03</span>고쳐 쓴 SQL</h2><span class="meta">${ok ? '' : '<span class="chip bad">적용 보류</span> '}${changed ? `바뀐 곳 ${changed}줄 (색 · +/− 표시)` : '바뀐 곳 없음'}</span></div>
     <div class="cols"><span>원래 <span class="chip off">전</span></span><span>고친 SQL <span class="chip ${ok ? 'ok' : 'bad'}">후</span></span></div>
     <table class="diff" aria-label="원래 SQL 과 고친 SQL 비교"><colgroup><col style="width:30px"><col style="width:16px"><col><col style="width:10px"><col style="width:30px"><col style="width:16px"><col></colgroup><tbody>${diffBody}</tbody></table>
-    ${input.diff_note ? `<p class="note">${clean(input.diff_note)}</p>` : ''}</section>`
+    ${input.diff_note ? `<p class="note">${inlineMarks(clean(input.diff_note))}</p>` : ''}</section>`
 
   const plan = input.plan ?? []
   const planRows = plan
@@ -760,13 +781,13 @@ export function renderReport(input: ReportInput, context: RenderContext): string
       const diffRows = set.original.rows - set.candidate.rows
       const plus = (side: RunSide): string => `${fmt(side.rows)}${set.partial ? '+' : ''}`
       return `<tr class="${eq ? '' : 'differ'}"><td class="set"><b>바인드 ${at + 1} · ${clean(maskLabel(set.label, set.binds))}</b><span>${clean(maskBinds(set.binds))}</span></td>
-      <td data-k="원래 행 수">${plus(set.original)}</td><td class="sum" data-k="원래 체크섬">${clean(set.original.checksum)}</td><td data-k="원래 시간">${fmt(set.original.ms)} ms</td>
-      <td class="sep after ${eq ? '' : 'rowsdiff'}" data-k="고친 행 수">${plus(set.candidate)}${diffRows === 0 ? '' : `<small>${diffRows > 0 ? '−' : '+'}${fmt(Math.abs(diffRows))}행</small>`}</td><td class="sum ${eq ? '' : 'diffsum'}" data-k="고친 체크섬">${clean(set.candidate.checksum)}</td><td class="after" data-k="고친 시간">${fmt(set.candidate.ms)} ms<small>${set.candidate.ms <= set.original.ms ? `${pct(set.original.ms, set.candidate.ms)}% 빨라짐` : `${pct(set.candidate.ms, set.original.ms)}% 느려짐`}</small></td>
+      <td data-k="원래 행 수">${plus(set.original)}</td><td class="sum" data-k="원래 체크섬">${clean(set.original.checksum)}</td><td data-k="원래 시간">${fmt(set.original.ms)} ms${set.original.buffers !== undefined ? `<small>${fmt(set.original.buffers)} 블록</small>` : ''}</td>
+      <td class="sep after ${eq ? '' : 'rowsdiff'}" data-k="고친 행 수">${plus(set.candidate)}${diffRows === 0 ? '' : `<small>${diffRows > 0 ? '−' : '+'}${fmt(Math.abs(diffRows))}행</small>`}</td><td class="sum ${eq ? '' : 'diffsum'}" data-k="고친 체크섬">${clean(set.candidate.checksum)}</td><td class="after" data-k="고친 시간">${fmt(set.candidate.ms)} ms<small>${set.candidate.buffers !== undefined ? `${fmt(set.candidate.buffers)} 블록 · ` : ''}${set.candidate.ms <= set.original.ms ? `${pct(set.original.ms, set.candidate.ms)}% 빨라짐` : `${pct(set.candidate.ms, set.original.ms)}% 느려짐`}</small></td>
       <td class="v sep">${eq ? '<span class="chip ok">✓ 같음</span>' : '<span class="chip bad">✕ 다름</span>'}</td></tr>`
     })
     .join('')
   const partial = input.compare.some((set) => set.partial)
-  const cause = input.cause ? `<div class="cause" role="alert"><b>${clean(input.cause.title)}</b><p>${clean(input.cause.text)}</p></div>` : ''
+  const cause = input.cause ? `<div class="cause" role="alert"><b>${clean(input.cause.title)}</b><p>${inlineMarks(clean(input.cause.text))}</p></div>` : ''
   const comboLabel: Record<ComboResult, string> = { better: '<span class="chip ok">좋아짐</span>', same: '<span class="chip off">같음</span>', worse: '<span class="chip bad">나빠짐</span>' }
   const comboTable = input.combinations?.length
     ? `<table class="cmp"><thead><tr class="g"><th class="set" style="text-align:left">조건 조합</th><th>전후</th><th style="text-align:left">비고</th></tr></thead><tbody>${input.combinations.map((item) => `<tr class="${item.result === 'worse' ? 'differ' : ''}"><td class="set"><b>${clean(item.label)}</b></td><td class="v">${comboLabel[item.result]}</td><td>${item.note ? clean(item.note) : ''}</td></tr>`).join('')}</tbody></table>`
@@ -774,7 +795,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const cmp = `<section class="sec long" aria-labelledby="s5"><div class="h"><h2 id="s5"><span class="no">05</span>결과 동일 확인</h2><span class="meta">바인드 값 ${input.compare.length}개로 원래 · 고친 SQL 을 실제로 실행 (compare)</span></div>
     ${comboTable}<table class="cmp"><thead><tr class="g"><th class="set" rowspan="2" style="text-align:left">바인드 값</th><th colspan="3">원래</th><th colspan="3" class="sep">고친 SQL</th><th rowspan="2" class="sep">결과</th></tr>
       <tr class="s"><th>행 수</th><th>체크섬</th><th>시간</th><th class="sep">행 수</th><th>체크섬</th><th>시간</th></tr></thead><tbody>${cmpRows}</tbody></table>
-    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간만 기록합니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p>${cause}</section>`
+    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간 · 읽은 블록만 기록합니다. 시간 · 블록은 데우기 뒤 반복 실행의 중앙값입니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p>${cause}</section>`
 
   const indexSec = (): string => {
     const i = input.index
@@ -793,7 +814,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   }
 
   const structureSec = `<section class="sec" aria-labelledby="s7"><div class="h"><h2 id="s7"><span class="no">07</span>분리 · 구조 검토</h2><span class="meta">SQL 분리 · 합치기, 테이블 구조(정규화) — 제안만, 실행하지 않음</span></div>
-    <div class="${input.structure_check.result === 'found' ? 'cause' : 'empty'}"><b>${input.structure_check.result === 'found' ? '검토 결과 — 제안 있음' : '검토 결과 — 해당 없음'}</b><p>${clean(input.structure_check.text)}</p></div></section>`
+    <div class="${input.structure_check.result === 'found' ? 'cause' : 'empty'}"><b>${input.structure_check.result === 'found' ? '검토 결과 — 제안 있음' : '검토 결과 — 해당 없음'}</b><p>${inlineMarks(clean(input.structure_check.text))}</p></div></section>`
 
   const rulesSec = (): string => {
     const head8 = '<section class="sec" aria-labelledby="s8"><div class="h"><h2 id="s8"><span class="no">08</span>근거 — 적용한 사내 표준</h2>'

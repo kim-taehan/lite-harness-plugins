@@ -124,6 +124,21 @@ describe('결과 체크섬', () => {
   })
 })
 
+describe('Oracle top_queries', () => {
+  it('total 은 전체 시간(elapsed_time) 순, elapsed 는 1회 평균 순', async () => {
+    const sent: string[] = []
+    const connection: OracleConnection = { callTimeout: 0, execute: async (sql) => (sent.push(sql.replace(/\s+/g, ' ')), { rows: [] }), rollback: async () => undefined, close: async () => undefined }
+    const adapter = new OracleAdapter(async () => ({ getConnection: async () => connection }), 'oracle://tuner:x@db:1521/FREEPDB1', { timeoutMs: 1000 })
+    await adapter.topQueries('total', 5)
+    await adapter.topQueries('elapsed', 5)
+    const orders = sent.filter((sql) => sql.includes('v$sqlarea')).map((sql) => /ORDER BY (.+?) DESC/.exec(sql)?.[1])
+    expect(orders).toEqual(['elapsed_time', 'elapsed_time / GREATEST(executions, 1)'])
+    // 11g 에도 도는 ROWNUM — FETCH FIRST(12c+) 는 쓰지 않는다
+    expect(sent.filter((sql) => sql.includes('v$sqlarea')).every((sql) => sql.startsWith('SELECT * FROM (') && sql.endsWith('WHERE ROWNUM <= :n'))).toBe(true)
+    expect(sent.some((sql) => sql.includes('FETCH FIRST'))).toBe(false)
+  })
+})
+
 describe('Oracle measure', () => {
   it('행을 끝까지 읽어 수 · 체크섬, 논리 읽기는 앞뒤 차이, 상한에서 멈추면 partial', async () => {
     let reads = 100
