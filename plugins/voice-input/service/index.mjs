@@ -60,7 +60,8 @@ export function createVoiceService(deps = {}) {
           notify: (notice) => {
             host.call('panel.notify', { title: noticeText(notice), level: notice.tone === 'error' ? 'error' : 'info' }).catch((error) => log.warn('알림을 못 냈습니다', error?.code))
           },
-          changed: (view) => host.composer.update(BUTTON, { active: view.phase !== 'idle', title: titleOf({ ...view, autoSend: view.autoSend ?? idleAutoSend }) }),
+          // live 를 모르는 옛 앱은 그 칸을 무시한다 — 버튼 · 툴팁은 그대로 바뀐다
+          changed: (view) => host.composer.update(BUTTON, { active: view.phase !== 'idle', live: view.live, title: titleOf({ ...view, autoSend: view.autoSend ?? idleAutoSend }) }),
         })
         /** 누를 때마다 설정과 지금 대화를 읽는다 — 설정을 바꾸면 다음 녹음부터 */
         const load = async (directory) => {
