@@ -32,24 +32,29 @@ button,input{font:inherit;color:inherit}
 .way .t small{font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .way .t small code{font-family:var(--mono);font-size:11px}
 
-/* 칸 — 한 줄 = 한 뜻(어디로 · 누구로), 세 칸씩 */
+/* 묶음 카드 — 한 카드 = 한 뜻(접속 주소 · 계정). 칸은 카드 안에서 얇은 선으로만 나누고 라벨은 칸 안쪽 위에 */
 .rows{display:grid;gap:12px}
-.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.f{display:grid;gap:5px;min-width:0}
-.f label{font-size:12px;color:var(--ink-2);line-height:1.3}
-.f label i{font-style:normal;color:var(--ink-3)}
-.in{width:100%;height:34px;padding:0 11px;border:0;border-radius:9px;background:var(--field);color:var(--ink);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:13px;transition:box-shadow .12s}
-.in::placeholder{color:var(--ink-3)}
-.in:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 30%,transparent)}
-.in:focus{outline:0;box-shadow:inset 0 0 0 1px var(--probe),0 0 0 3px var(--probe-ring)}
-.in.mono{font-family:var(--mono);font-size:12.5px;letter-spacing:-.01em}
-.in[aria-invalid=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 70%,transparent)}
-.in[aria-invalid=true]:focus{box-shadow:inset 0 0 0 1px var(--bad),0 0 0 3px color-mix(in srgb,var(--bad) 22%,transparent)}
+.cap{margin:0 0 7px 2px;font-size:12px;font-weight:650;color:var(--ink-2)}
+.card{display:grid;border-radius:12px;background:var(--field);box-shadow:inset 0 0 0 1px var(--rule-strong),0 1px 2px rgba(20,28,46,.04)}
+.card.addr{grid-template-columns:1.35fr .65fr 1fr}
+.card.who{grid-template-columns:repeat(3,minmax(0,1fr))}
+.f{position:relative;min-width:0;border-radius:12px;transition:box-shadow .12s}
+.f+.f::before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:1px;background:var(--rule)}
+.f label{position:absolute;left:14px;top:9px;font-size:11px;font-weight:600;color:var(--ink-3);line-height:1.3;pointer-events:none}
+.f label i{font-style:normal;font-weight:500;color:var(--probe);margin-left:1px}
+.in{display:block;width:100%;height:56px;padding:22px 14px 6px;border:0;border-radius:12px;background:none;color:var(--ink);font-size:14px;font-weight:500}
+.in::placeholder{color:var(--ink-3);font-weight:400;font-size:13px}
+.f:hover{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
+.f:focus-within{z-index:1;background:var(--field);box-shadow:inset 0 0 0 1.5px var(--probe),0 0 0 3px var(--probe-ring)}
+.f:focus-within label{color:var(--probe)}
+.in:focus{outline:0}
+.in.mono{font-family:var(--mono);font-size:13px;letter-spacing:-.01em}
+.f:has([aria-invalid=true]){box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--bad) 70%,transparent)}
+.f:has([aria-invalid=true]):focus-within{box-shadow:inset 0 0 0 1.5px var(--bad),0 0 0 3px color-mix(in srgb,var(--bad) 22%,transparent)}
 .num{font-variant-numeric:tabular-nums}
-.sep{height:1px;background:var(--rule);margin:2px 0}
 
 /* URL 해석 결과 — 칸 모드와 같은 세 칸으로 나눠 보인다 */
-.parse{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:-4px;min-height:30px;align-items:center}
+.parse{display:grid;grid-template-columns:1.35fr .65fr 1fr;gap:8px;margin-top:-4px;min-height:30px;align-items:center}
 .parse .slot{display:flex;gap:7px;min-width:0;height:30px;align-items:center;padding:0 11px;border-radius:8px;border:1px dashed var(--rule-strong);font-size:12px;color:var(--ink-3)}
 .parse .slot span{flex:none}
 .parse .slot code{font-family:var(--mono);font-size:12px;color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-variant-numeric:tabular-nums}
@@ -66,9 +71,9 @@ button,input{font:inherit;color:inherit}
 .err .go:focus-visible{outline:2px solid var(--probe);outline-offset:1px}
 
 /* 연결 확인 */
-.chk{display:flex;align-items:flex-start;gap:8px 12px;flex-wrap:wrap;padding-top:2px}
+.chk{display:flex;align-items:flex-start;gap:8px 12px;flex-wrap:wrap;padding:8px;border-radius:12px;background:var(--well)}
 .btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 13px;border:0;border-radius:9px;background:var(--field);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:transform .12s var(--ease),background-color .15s}
-.btn:hover{background:var(--well)}
+.btn:hover{background:color-mix(in srgb,var(--ink) 4%,var(--field))}
 .btn:active{transform:scale(.97)}
 .btn:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
 .btn:disabled{opacity:.45;cursor:not-allowed;transform:none;background:var(--field)}
@@ -85,7 +90,8 @@ button,input{font:inherit;color:inherit}
 
 /* 좁은 폭 — 한 줄 한 칸, 해석 결과는 한 줄 띠 */
 @media (max-width:460px){
-  .g3{grid-template-columns:minmax(0,1fr)}
+  .card.addr,.card.who{grid-template-columns:minmax(0,1fr)}
+  .f+.f::before{left:14px;right:14px;top:0;bottom:auto;width:auto;height:1px}
   .parse{display:flex;flex-wrap:wrap;gap:2px 14px;padding:5px 11px;border-radius:8px;border:1px dashed var(--rule-strong)}
   .parse.ok{border:1px solid color-mix(in srgb,var(--pass) 30%,transparent);background:color-mix(in srgb,var(--pass) 6%,transparent)}
   .parse .slot,.parse.ok .slot{border:0;background:none;padding:0;height:22px}
@@ -109,16 +115,19 @@ button,input{font:inherit;color:inherit}
     </button>
   </div>
 
-  <div class="g3" id="where-fields">
-    <div class="f"><label for="host">호스트<i> · 필수</i></label><input id="host" class="in" data-key="host" autocomplete="off" spellcheck="false" required></div>
-    <div class="f"><label for="port">포트</label><input id="port" class="in num" data-key="port" placeholder="1521" inputmode="numeric" autocomplete="off" spellcheck="false"></div>
-    <div class="f"><label for="service">서비스 이름<i> · 필수</i></label><input id="service" class="in" data-key="service" placeholder="FREEPDB1" autocomplete="off" spellcheck="false" required></div>
-  </div>
+  <section id="where-fields" aria-labelledby="cap-addr">
+    <h2 class="cap" id="cap-addr">접속 주소</h2>
+    <div class="card addr">
+      <div class="f"><label for="host">호스트<i aria-hidden="true"> *</i></label><input id="host" class="in" data-key="host" autocomplete="off" spellcheck="false" required></div>
+      <div class="f"><label for="port">포트</label><input id="port" class="in num" data-key="port" placeholder="1521" inputmode="numeric" autocomplete="off" spellcheck="false"></div>
+      <div class="f"><label for="service">서비스 이름<i aria-hidden="true"> *</i></label><input id="service" class="in" data-key="service" autocomplete="off" spellcheck="false" required></div>
+    </div>
+  </section>
 
   <div class="rows" id="where-url" hidden>
-    <div class="f">
-      <label for="url">접속 URL<i> · 필수</i></label>
-      <input id="url" class="in mono" placeholder="jdbc:oracle:thin:@호스트:1521/서비스" autocomplete="off" spellcheck="false" aria-invalid="false" aria-describedby="url-result">
+    <div>
+      <h2 class="cap">접속 주소</h2>
+      <div class="card"><div class="f"><label for="url">접속 URL<i aria-hidden="true"> *</i></label><input id="url" class="in mono" placeholder="jdbc:oracle:thin:@호스트:1521/서비스" autocomplete="off" spellcheck="false" aria-invalid="false" aria-describedby="url-result"></div></div>
     </div>
     <div class="parse" id="url-result" aria-live="polite">
       <span class="sr" id="parse-sr"></span>
@@ -133,14 +142,16 @@ button,input{font:inherit;color:inherit}
     </div>
   </div>
 
-  <div class="g3">
-    <div class="f"><label for="user">아이디<i> · 필수</i></label><input id="user" class="in" data-key="user" autocomplete="off" spellcheck="false" required></div>
-    <div class="f"><label for="password">비밀번호</label><input id="password" class="in" data-key="password" type="password" autocomplete="new-password"></div>
-    <div class="f"><label for="schema">스키마</label><input id="schema" class="in" data-key="schema" placeholder="비우면 아이디와 같음" autocomplete="off" spellcheck="false"></div>
-  </div>
+  <section aria-labelledby="cap-who">
+    <h2 class="cap" id="cap-who">계정</h2>
+    <div class="card who">
+      <div class="f"><label for="user">아이디<i aria-hidden="true"> *</i></label><input id="user" class="in" data-key="user" autocomplete="off" spellcheck="false" required></div>
+      <div class="f"><label for="password">비밀번호</label><input id="password" class="in" data-key="password" type="password" autocomplete="new-password"></div>
+      <div class="f"><label for="schema">스키마</label><input id="schema" class="in" data-key="schema" placeholder="비우면 아이디와 같음" autocomplete="off" spellcheck="false"></div>
+    </div>
+  </section>
 
   <div id="check-area" hidden>
-    <div class="sep"></div>
     <div class="chk">
       <button type="button" class="btn" id="check">연결 확인</button>
       <div class="res" id="check-result" aria-live="polite"></div>
