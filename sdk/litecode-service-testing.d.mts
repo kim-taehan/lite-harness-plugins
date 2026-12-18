@@ -1,5 +1,5 @@
 // 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/plugins/serviceApi.ts · serviceHostCore.ts · composerButton.ts · compose.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
-import type { ExposedCall, ServiceBase, ServiceComposerButton, ServiceGrammar, ServiceCallMethod, ServiceContext, ServiceDbUsage, ServiceEventMap, ServiceEventName, ServiceHost, ServiceInjectKey, ServiceMcpServer, ServiceToolCall } from './litecode-service.js'
+import type { ExposedCall, ServiceBase, ServiceComposerButton, ServiceComposerLive, ServiceGrammar, ServiceCallMethod, ServiceContext, ServiceDbUsage, ServiceEventMap, ServiceEventName, ServiceHost, ServiceInjectKey, ServiceMcpServer, ServiceToolCall } from './litecode-service.js'
 
 export interface FakeHostOptions {
   /** 기본 'project' — manifest scope 와 같다 */
@@ -59,7 +59,7 @@ export interface FakeHost {
   /** host.process.fork 로 띄운 프로세스 — 띄운 순서대로, 끝난 것도 남는다(running 이 false). 가짜 host 는 스크립트를 실행하지 않고 파일 · 권한 · 바깥 요청 점검도 하지 않는다 */
   processes(): FakeProcess[]
   /** host.composer.register 로 올려 둔 입력창 버튼 — 지금 툴팁 · 아이콘 경로 · 켜짐. 걷거나 서비스를 내리면 빠진다(가짜 host 는 아이콘 파일을 읽지 않는다) */
-  composerButtons(): (ServiceComposerButton & { active: boolean })[]
+  composerButtons(): (ServiceComposerButton & { active: boolean; live?: ServiceComposerLive })[]
   /** 사용자가 그 버튼을 누른 것처럼 action 을 부른다 — directory 가 ExposedCall.directory 로 가고, 그 프로젝트에서 켜져 있어야 한다(아니면 던진다). 결과는 JSON 으로 오간 값 */
   pressComposerButton(id: string, call: { directory: string }): Promise<unknown>
   /** 사용자가 패널에서 눌러 보낸 service.call 처럼 부른다 — 그 뒤 30초 동안 sso.reauth 한 번이 not-allowed 없이 calls 로 간다(가면 누름을 지운다). call 은 누르지 않은 호출이다 */

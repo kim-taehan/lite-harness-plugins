@@ -2,7 +2,7 @@
 
 # 언어 서버(LSP) 플러그인 만들기
 
-언어 서버를 플러그인에 실어, 앱의 파일 보기와 AI 가 그 언어의 오류 · 정의 · 참조 · 설명을 정확하게 얻게 합니다. 서버 정의는 **서비스가 `host.lsp.register` 로 올립니다.** 실제 예는 java-lsp(동봉한 Java 런타임으로 Eclipse JDT LS 를 띄움 — [PR #29](https://github.com/kim-taehan/lite-harness-plugins/pull/29) 에서 작업 중이며 아직 manifest `lsp` 선언으로 쓰여 있습니다)입니다.
+언어 서버를 플러그인에 실어, 앱의 파일 보기와 AI 가 그 언어의 오류 · 정의 · 참조 · 설명을 정확하게 얻게 합니다. 서버 정의는 **서비스가 `host.lsp.register` 로 올립니다.** 실제 예는 [java-lsp](https://github.com/kim-taehan/lite-harness-plugins/tree/main/plugins/java-lsp)(동봉한 Java 런타임으로 Eclipse JDT LS 를 띄움)입니다.
 
 *약 30분 · 서비스 + `host.lsp.register` · 권한: service · 빌드: build.mjs (플랫폼 전용)*
 
@@ -11,12 +11,12 @@
 언어 서버 자체는 따로 띄운 프로세스입니다(앱이 띄우고 LSP 로 잇습니다). 플러그인이 하는 일은 **서버와 실행기를 싣고, 서비스가 어떤 서버를 언제 올릴지 정의를 앱에 넘기는 것**입니다.
 
 - 서비스는 앱이 넘기는 `host` 로 만든 클래스이고, 생성자에서 `host.lsp.register({ … })` 를 부릅니다. 모양은 아래 [선언](#2-pluginjson-과-서비스)과 같습니다.
-- **권한은 `service` 하나**입니다. `host.lsp.register` 에 `lsp` 권한은 필요 없습니다(desktop 확인). `scope` 는 `"project"` 가 어울립니다.
+- **권한은 `service` 하나**입니다. `lsp` 권한은 없어졌습니다(desktop #1642). `scope` 는 `"project"` 가 어울립니다.
 - 서비스가 켜지지 않은 프로젝트에서는 서버를 띄우지 않고, 서비스가 내려가면 올린 서버 정의도 걷힙니다. 같은 서비스에서 `languageId` · 확장자가 겹치게 올리면 `register` 가 던집니다.
 - 서버 실행 파일은 **플러그인 폴더 안**의 것만 됩니다. `.mjs` · `.js` 가 아닌 실행 파일(동봉 바이너리 · 셸 스크립트)은 **zip 안에서 실행 비트를 가져야** 합니다 — 설치가 zip 에 실행 비트가 있던 일반 파일만 살리고, 심볼릭 링크와 폴더 밖 경로는 거절합니다(desktop #1643).
 - 서비스 번들 자체의 규칙(한 파일 · cordis 없음 · 4MB · 정리 기한)은 [서비스 플러그인 만들기](service-plugin.md).
 
-> **옛 경로: manifest `lsp` 선언**(`plugin.json` 의 `lsp` 배열 + `permissions: ["lsp"]`)은 곧 삭제됩니다(desktop 폐지 PR B). 새 플러그인은 쓰지 않습니다. 선언과 같은 모양을 `host.lsp.register` 에 주면 되고, 서버 정의 필드와 검사는 같습니다.
+> **옛 경로: manifest `lsp` 선언**(`plugin.json` 의 `lsp` 배열 + `permissions: ["lsp"]`)은 없어졌습니다(desktop #1642) — 지금 앱은 모르는 필드 · 권한으로 설치를 거절합니다. 옛 선언의 서버 하나를 그대로 `host.lsp.register` 에 주면 되고, 서버 정의 필드와 검사는 같습니다.
 
 ## 앱이 언어 서버를 다루는 법
 
@@ -94,13 +94,13 @@ export default (host) =>
 
 `register` 가 받는 모양은 SDK `litecode-service.d.ts` 의 `host.lsp.register`(`languageId` · `extensions` · `command` · `args` · `env` · `initializationOptions` · `settings` · `idleMs`)이고, 돌려주는 걷는 함수는 따로 부르지 않아도 됩니다(서비스가 내려가면 앱이 걷습니다). 한 서비스에서 서버를 둘 이상 올려도 됩니다(언어 + 빌드 파일). 서비스는 서버 정의만 올리고 다른 일은 하지 않습니다.
 
-권한은 `service` 하나이고 `lsp` 권한은 쓰지 않습니다. 같은 서버 정의를 옛 manifest `lsp` 선언으로 적으면 `lsp` 권한이 필요했고, 둘이 어긋나면 `lsp-mismatch` 로 거절됐습니다 — 그 경로가 곧 삭제됩니다.
+권한은 `service` 하나입니다(`lsp` 권한은 없어졌습니다).
 
-| 필드 | 뜻 · 제한 (옛 선언과 같은 검사 — desktop `shared/extensions/lspDeclaration.ts`) |
+| 필드 | 뜻 · 제한 (desktop `shared/plugins/lspDeclaration.ts` — `register` 한 번마다 서버 하나를 검사) |
 |---|---|
-| (서버 수) | 옛 선언은 1~4개. 보통 하나(언어 + 빌드 파일이면 둘). `register` 의 개수 상한은 desktop 이 정합니다(이 가이드는 확인하지 못함) |
+| (서버 수) | 보통 하나(언어 + 빌드 파일이면 둘). `register` 를 서버마다 한 번씩 부르고, 같은 서비스 안에서 `languageId` · 확장자가 겹치면 던집니다 |
 | `languageId` | LSP 언어 id — 영문 · 숫자 · `_.+-` 1~40자 |
-| `extensions` | 맡을 확장자 — 점 없이 소문자, 1~16개. 한 플러그인 안 서버끼리 겹치면 거절 |
+| `extensions` | 맡을 확장자 — 점 없이 소문자, 1~16개. 한 서비스 안 서버끼리 겹치면 던짐 |
 | `command` | 플러그인 폴더 안 상대 경로 |
 | `args` | 고정 자리표시만: `${extensionDir}` · `${dataDir}` · `${projectDataDir}` · `${lspWorkspaceDir}` |
 | `env` | 위 자리표시 + `${storage:<키>}` · `${secret:<키>}` — 비밀 값은 프로세스 목록에 보이는 `args` 가 아니라 여기로 |
@@ -128,16 +128,16 @@ export default (host) =>
 
 ## 5. 크기 · 플랫폼
 
-런타임이 들어가면 커집니다. 앱의 설치 상한(desktop `src/services/extensions/install/limits.ts`)은 다음과 같습니다.
+런타임이 들어가면 커집니다. 앱의 설치 상한(desktop `shared/plugins/limits.ts`)은 다음과 같습니다. 괄호는 desktop #2809 전 옛 앱의 값입니다 — 옛 앱에도 깔려야 하면 옛 값을 지킵니다(java-lsp 의 `build.mjs` 가 옛 값으로 멈춥니다).
 
 | 상한 | 값 |
 |---|---|
-| zip 크기 | 100MB |
+| zip 크기 | 400MB (옛 100MB) |
 | 항목 수 | 2000 |
-| 풀었을 때 합 | 200MB |
-| 파일 하나 | 50MB |
+| 풀었을 때 합 | 600MB (옛 200MB) |
+| 파일 하나 | 300MB (옛 50MB) |
 
-- JRE 의 `lib/modules` 처럼 한 파일이 50MB 를 넘으면 jlink 압축 등으로 줄입니다.
+- JRE 의 `lib/modules` 처럼 한 파일이 상한을 넘으면 jlink 압축 등으로 줄입니다.
 - 모듈을 빼서 줄이는 것은 조심합니다. 서버가 자기 런타임을 사용자 코드의 JDK 로도 쓰면, 빠진 모듈 때문에 사용자 코드에 가짜 오류가 납니다.
 - 서비스 번들(`service.mjs`)은 작습니다(서버 정의만) — 4MB 상한에 걸릴 일이 없습니다. 크기는 런타임이 차지합니다.
 - `build.mjs` 가 상한을 넘으면 멈추게 합니다.
@@ -160,10 +160,10 @@ export default (host) =>
 
 ## 정리
 
-- 서비스가 `host.lsp.register` 로 서버를 올립니다 — `permissions: ["service"]`, `scope: "project"`. manifest `lsp` 선언은 곧 삭제될 옛 경로입니다.
+- 서비스가 `host.lsp.register` 로 서버를 올립니다 — `permissions: ["service"]`, `scope: "project"`. manifest `lsp` 선언은 없어졌습니다.
 - 런타임과 서버는 동봉하고 실행기가 띄웁니다. 작업 공간은 `${lspWorkspaceDir}`.
 - 바깥 요청을 끄고, 사용자 스크립트 실행은 기본으로 끕니다.
-- 플랫폼 전용으로 묶고, 상한(zip 100MB · 파일 50MB)을 build.mjs 가 지킵니다. `.mjs` 가 아닌 실행 파일은 zip 안에서 실행 비트를 가져야 합니다.
+- 플랫폼 전용으로 묶고, 상한(zip 400MB · 파일 300MB, 옛 앱은 100MB · 50MB)을 build.mjs 가 지킵니다. `.mjs` 가 아닌 실행 파일은 zip 안에서 실행 비트를 가져야 합니다.
 
 ## 다음
 

@@ -15,7 +15,7 @@
 
 코드를 가진 플러그인은 서비스 한 길이고, 언어 팩 · 문법 팩도 그 길을 따릅니다(desktop 이슈 #1614). 서비스는 앱 안에서 도는 번들이 `host.locale.register` · `host.grammars.register` 를 부르면, 앱이 번역 사전과 파일 개요의 언어 표에 올립니다. 서비스를 끄거나 지우면 올린 것도 같이 걷힙니다.
 
-> **옛 방식**(`type: "locale"` · `type: "grammar"` manifest)은 서비스로 옮기는 동안 병행되는 길입니다. 지금도 동작하지만, 이전이 끝나면 desktop 이 한꺼번에 지울 예정이라 새 팩은 서비스로 만듭니다. `type` 이 `locale` · `grammar` 인 플러그인은 `service` 를 담을 수 없습니다(설치 거절). 옛 방식으로 깔려 있던 팩을 같은 id 의 서비스 팩으로 바꿔 올리면 [아래](#설치-동의와-다시-설치) 와 같이 한 번 동의해야 켜집니다.
+> **옛 방식**(`type: "locale"` · `type: "grammar"` manifest)은 없어졌습니다(desktop #1642) — 지금 앱은 `type` · `locale` · `grammars` 를 모르는 필드로 보고 설치를 거절합니다. 팩은 서비스로만 만듭니다. 옛 방식으로 깔려 있던 팩을 같은 id 의 서비스 팩으로 바꿔 올리면 [아래](#설치-동의와-다시-설치) 와 같이 한 번 동의해야 켜집니다.
 
 두 팩의 공통 규칙:
 
@@ -30,14 +30,14 @@
 
 - 서비스를 담은 플러그인은 설치만으로는 켜지지 않습니다. 설치 확인창의 "이 플러그인은 앱 안에서 직접 실행됩니다. 출처를 확인했습니다" 에 동의하고 설치하면 **그 자리에서 켜집니다.** 번역 파일 하나뿐인 팩도 같은 문구입니다.
 - 창을 거치지 않은 설치는 꺼진 채입니다.
-- 업데이트가 서비스를 새로 담았거나 권한 · `inject` · `events` · `service.api` · `scope` 를 바꿨으면 다시 동의해야 켜집니다. 옛 방식 팩을 서비스 팩으로 바꾼 업데이트가 이 경우입니다 — 동의하기 전에는 꺼져 있어 언어가 기본 언어로 보입니다. 이전 방식으로 설치돼 서비스 기록이 없는 팩은 "다시 설치해야 합니다" 가 뜹니다.
+- 업데이트가 서비스를 새로 담았거나 권한 · `inject` · `events` · `service.api` · `scope` 를 바꿨거나 카탈로그 서명 키가 바뀌었으면 다시 동의해야 켜집니다. 옛 방식 팩을 서비스 팩으로 바꾼 업데이트가 이 경우입니다 — 동의하기 전에는 꺼져 있어 언어가 기본 언어로 보입니다. 이전 방식으로 설치돼 서비스 기록이 없는 팩은 "다시 설치해야 합니다" 가 뜹니다.
 - 저장해 둔 언어가 팩 언어(예: `ja`)인데 서비스가 아직 안 올라왔으면, 앱이 서비스가 올라올 때까지(상한 2초) 첫 화면을 기다렸다 다시 읽습니다 — 시작할 때 영어로 잠깐 보였다 바뀌는 일을 막으려는 것입니다(desktop #1641). 서비스를 올리는 데는 번들 하나에 약 12ms 가 듭니다.
 
 ## 준비물
 
 - [첫 패널 플러그인](first-panel.md)의 manifest 규칙 · zip 설치
 - 서비스 번들의 규칙은 desktop 의 [플러그인 서비스 작성 안내](https://github.com/kim-taehan/lite-harness-desktop/blob/dev/docs/plugin-sdk/README.md) — 이 저장소의 `sdk/` 에 같은 사본(타입 · 가짜 host)이 있습니다
-- 언어 팩: 앱의 영어 문구 원본 [shared/i18n/en.ts](https://github.com/kim-taehan/lite-harness-desktop/blob/dev/shared/i18n/en.ts)
+- 언어 팩: 앱의 영어 문구 원본 [shared/i18n/en/](https://github.com/kim-taehan/lite-harness-desktop/tree/dev/shared/i18n/en) (영역마다 파일 하나, `en.ts` 가 모은다)
 - 문법 팩: Node.js 22+ 와 이 저장소 (`npm ci`), 그 언어의 tree-sitter 문법 패키지
 
 ## 언어 팩
@@ -63,7 +63,7 @@
 
 ### 2. locale.json
 
-앱 문구 키 → 번역한 글의 평평한 JSON 입니다. 키는 `en.ts` 에 있는 것만 쓰입니다(모르는 키는 앱이 말없이 버립니다). `{count}` 같은 자리표시는 그대로 둡니다.
+앱 문구 키 → 번역한 글의 평평한 JSON 입니다. 키는 내장 사전(`shared/i18n/en/`)에 있는 것만 쓰입니다(모르는 키는 앱이 말없이 버립니다). `{count}` 같은 자리표시는 그대로 둡니다.
 
 `plugins/fr-pack/locale.json`
 
@@ -71,14 +71,13 @@
 {
   "sidebar.hide": "Masquer la barre latérale",
   "sidebar.show": "Afficher la barre latérale",
-  "sidebar.newChat": "+ Nouvelle discussion",
-  "extensionRepo.browse": "Parcourir les plugins",
-  "extensionRepo.browseNew": "Parcourir les plugins · {count} nouveaux"
+  "sidebar.newChat": "Nouvelle discussion",
+  "plugins.remove.more": "Afficher {count} de plus"
 }
 ```
 
 - 번역하지 않은 키는 영어로 보입니다. 사이드바 · 입력창 · 설정처럼 눈에 띄는 곳부터 옮기면 됩니다.
-- 옛 방식과 같은 거름을 씁니다 — 내장 사전에 없는 키 · 너무 긴 값은 버립니다(옛 방식의 상한은 키 5000개 · 값 하나 2000자). 모바일 앱에는 적용되지 않습니다.
+- 내장 사전에 없는 키 · 너무 긴 값은 버립니다(키가 5000개를 넘으면 팩을 통째로 거절, 값 하나 2000자를 넘으면 그 값만 버림). 모바일 앱에는 적용되지 않습니다.
 - 팩을 끄거나 지우면 언어가 English 로 돌아갑니다.
 
 ### 3. 서비스
@@ -189,7 +188,7 @@ ls node_modules/code-grammar-ruby/*.wasm      # 패키지가 wasm 을 싣고 있
 
 ### 8. grammars.json
 
-올릴 문법 선언 배열입니다. 옛 manifest 의 `grammars` 항목과 같은 모양이라, 한 팩이 여러 언어를 올려도 됩니다.
+올릴 문법 선언 배열입니다. 항목 하나가 `host.grammars.register` 한 번의 인자라, 한 팩이 여러 언어를 올려도 됩니다.
 
 `plugins/ruby-grammar/grammars.json`
 

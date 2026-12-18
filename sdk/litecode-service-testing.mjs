@@ -142,6 +142,8 @@ const EXTENSION_LIMITS = {
      *  manifest 와 같은 64KB 에서 멈춘다. 툴팁은 한 줄이라 manifest 의 name 과 같은 길이 */
     composerIconBytes: 64 * 1024,
     composerTitleLength: 80,
+    /** host.composer.update 의 live — 확정 글 · 임시 글 각각의 글자 수. 넘으면 끝만 남긴다. 근거: 화면에는 끝의 네 줄만 보이고, 2분 동안 말한 글이 약 1000자다 */
+    composerLiveLength: 2000,
     /** panel.open — 한 플러그인이 이 시간 안에 패널을 열 수 있는 것은 한 번(넘으면 panel-open-limit). 근거: 답이 연달아 와도 사용자가 보던 탭이 계속 바뀌지 않게, 몇 초면 한 번 본 탭을 읽을 만하다 */
     panelOpenWindowMs: 10_000,
 };
@@ -948,6 +950,17 @@ function iconProblem(icon) {
         return 'icon must be a path to an .svg file in the plugin folder';
     return undefined;
 }
+function liveProblem(live) {
+    if (live === null)
+        return undefined;
+    if (!isObjectArg(live) || typeof live.text !== 'string')
+        return 'live must be null or an object with text';
+    if (live.tentative !== undefined && typeof live.tentative !== 'string')
+        return 'live.tentative must be a string';
+    if (live.directory !== undefined && typeof live.directory !== 'string')
+        return 'live.directory must be a string';
+    return undefined;
+}
 /** host.composer.register 인자 검사 — 틀린 곳이 있으면 그 글, 맞으면 undefined */
 function composerButtonProblem(button) {
     if (!isObjectArg(button))
@@ -963,14 +976,28 @@ function composerButtonProblem(button) {
 function composerUpdateProblem(change) {
     if (!isObjectArg(change))
         return 'change must be an object';
-    const { title, active, icon } = change;
+    const { title, active, icon, live } = change;
     if (title !== undefined && titleProblem(title))
         return titleProblem(title);
     if (active !== undefined && typeof active !== 'boolean')
         return 'active must be a boolean';
     if (icon !== undefined && iconProblem(icon))
         return iconProblem(icon);
+    if (live !== undefined)
+        return liveProblem(live);
     return undefined;
+}
+/** update 뒤에 버튼이 쥘 실시간 글 — 꺼진 버튼 · null · 빈 글이면 없음. 상한을 넘으면 던지지 않고 끝(가장 최근 글)만 남긴다: 자라는 글이라 도중에 실패하면 안 된다 */
+function nextComposerLive(now, change, active) {
+    const live = change.live === undefined ? now : change.live;
+    if (!active || !live)
+        return undefined;
+    const { composerLiveLength } = EXTENSION_LIMITS;
+    const text = live.text.slice(-composerLiveLength);
+    const tentative = (live.tentative ?? '').slice(-composerLiveLength);
+    if (text.trim() === '' && tentative.trim() === '')
+        return undefined;
+    return { text, ...(tentative !== '' && { tentative }), ...(live.directory !== undefined && { directory: live.directory }) };
 }
 
 // --- shared/plugins/process.ts
@@ -1249,6 +1276,11 @@ export function createFakeHost(options = {}) {
                     entry.icon = change.icon;
                 if (change.active !== undefined)
                     entry.active = change.active;
+                const live = nextComposerLive(entry.live, change, entry.active);
+                if (live)
+                    entry.live = live;
+                else
+                    delete entry.live;
             },
         },
         microphone: {

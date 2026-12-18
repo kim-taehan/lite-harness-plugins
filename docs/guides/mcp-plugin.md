@@ -76,21 +76,20 @@ build.mjs                묶기 — build/hello-mcp.zip 을 만든다 (--dir 이
     { "key": "tone", "label": "말투", "type": "select", "options": ["존댓말", "반말"] }
   ],
   "settingsCheck": "status",
-  "service": { "main": "service.mjs", "api": 1 },
-  "skills": ["skills/hello-mcp"]
+  "service": { "main": "service.mjs", "api": 1 }
 }
 ```
 
 | 필드 | 규칙 |
 |---|---|
 | `service` · `permissions` | `service` 선언과 `service` 권한은 같이만. `main` 은 zip 안의 `.mjs` 한 파일 |
-| `settings` | 칸 종류 `text` · `number` · `select`(`options` 필수) · `secret`. 일반 값은 `${storage:키}`, `secret` 은 이 기기에 암호화돼 `${secret:키}` 로만 나갑니다 |
-| `settingsCheck` | [연결 확인] 에 부를 도구 이름. `service` 선언이 있으면 manifest `mcp` 없이도 쓸 수 있고, AI 에게는 보이지 않습니다 |
-| `settingsPer` | `"project"` 면 설정 값을 늘 프로젝트마다 따로 둡니다 (DB 연결처럼 프로젝트마다 다른 값) |
-| `skills` | 스킬 폴더 경로 목록. 폴더 이름(소문자 · 숫자 · `-`)이 스킬 이름이고 그 안에 `SKILL.md` |
-| `agents` | 서브에이전트 `.md` 파일 경로 목록(최대 20개) — 아래 [에이전트를 같이 싣기](#에이전트를-같이-싣기) |
+| `settings` | 칸 종류 `text` · `number` · `select`(`options` 필수) · `secret` · `directory`([폴더 선택] 으로 절대 경로, `multiple: true` 면 여러 폴더를 쉼표로). 일반 값은 `${storage:키}`, `secret` 은 이 기기에 암호화돼 `${secret:키}` 로만 나갑니다 |
+| `settingsCheck` | [연결 확인] 에 부를 도구 이름(서비스가 올린 서버의 도구). `service` 선언이 있어야 하고, AI 에게는 보이지 않습니다 |
+| `settingsPer` | `"project"` 면 설정 값을 늘 프로젝트마다 따로 둡니다 (DB 연결처럼 프로젝트마다 다른 값). `settings` 가 있어야 합니다 |
 
-서버의 환경 변수 · 실행 파일 · 기한은 manifest 가 아니라 **서비스 코드**(다음 번)에서 적습니다.
+스킬 · 에이전트는 manifest 에 적지 않고 서비스가 `host.skills.register` · `host.agents.register` 로 올립니다(manifest 의 `skills` · `agents` 는 모르는 필드로 설치가 거절됩니다). 서버의 환경 변수 · 실행 파일 · 기한도 manifest 가 아니라 **서비스 코드**(다음 번)에서 적습니다.
+
+> **설정 칸을 직접 그리려면(베타)** — `plugin.json` 옆에 `settings.html` 을 두면 설치 2단계와 [고치기] 의 칸을 앱 대신 그 HTML 이 그립니다. `plugin.json` 에 필드를 더하지 않고 `settings` 선언은 그대로 둡니다(저장 · 필수 검사 · `${storage:}`/`${secret:}` 주입은 앱이 선언대로). `secret` 칸이 있으면 `secrets` 권한도 있어야 페이지를 쓰고, 없으면 앱 칸으로 엽니다. 페이지가 부를 수 있는 것은 `settings.change` · `settings.check` · `settings.resize` 뿐이고 앱이 `settings.init` 으로 값을 줍니다 — 자세한 모양은 desktop [플러그인 SDK 안내](https://github.com/kim-taehan/lite-harness-desktop/blob/dev/docs/plugin-sdk/README.md)의 "설정 화면을 직접 그리기".
 
 ## 3. 서비스 — 서버 등록
 
@@ -110,6 +109,7 @@ export default (host) =>
           HELLO_TONE: '${storage:tone}',
         },
       })
+      host.skills.register({ name: 'hello-mcp', dir: 'skills/hello-mcp' })
     }
   }
 ```
@@ -125,7 +125,7 @@ export default (host) =>
 
 **비밀 값**은 서비스가 읽지 않습니다 — `host.call('secrets.get')` 은 서비스에서 `method-unknown` 입니다. 비밀을 쓰는 유일한 길은 `settings` 에 `type: "secret"` 칸을 선언하고 서버 `env` 에 `${secret:키}` 를 적어 자식 프로세스에만 넘기는 것입니다. sql-tuning 의 DB 비밀번호가 이 모양입니다.
 
-`plugins/sql-tuning/plugin.json` · `service/index.mjs` (발췌 — 서비스 이전 PR 기준)
+`plugins/sql-tuning/plugin.json` · `service/index.mjs` (발췌)
 
 ```json
 { "key": "password", "label": "비밀번호", "type": "secret" }
@@ -139,12 +139,14 @@ host.mcp.register({
     SQL_TUNING_USER: '${storage:user}',
     SQL_TUNING_PASSWORD: '${secret:password}',
     SQL_TUNING_POOL: '4',
+    …
   },
   idleMs: 600000,
+  panelTools: ['delete_report'],
 })
 ```
 
-서버 `env` 의 `${secret:}` 키와 `secret` 설정 칸의 키는 패널에서도 `secrets.get` 으로 읽지 못합니다(`secret-write-only`). 같은 이름의 키를 패널이 읽던 코드가 있으면 이 방식으로 옮기면서 깨질 수 있고, 그것이 의도입니다.
+패널은 앱 통로로 `secrets.get` 을 부를 수 없고(패널이 부르는 것은 `service.call` 같은 몇 개뿐), 서비스도 못 부릅니다. 그래서 서버 `env` 의 `${secret:}` 키와 `secret` 설정 칸의 값은 플러그인 코드 어디서도 다시 읽히지 않습니다.
 
 ## 4. MCP 서버
 
@@ -199,7 +201,7 @@ await server.connect(new StdioServerTransport())
 
 ## 5. 스킬
 
-스킬은 플러그인이 켜져 있는 동안 앱 스킬로 보입니다. 언제 어떤 도구를 쓰는지, 도구가 없을 때 어떻게 할지를 적습니다. 도구 이름은 [붙이는 방식](#엔진에-붙이는-방식-고르기)에 맞게 적습니다.
+스킬은 서비스가 `host.skills.register({ name, dir })` 로 올리고(3번), 서비스가 켜진 프로젝트의 대화에서만 앱 스킬로 보입니다. `dir` 은 플러그인 폴더 기준 스킬 폴더이고 그 안에 `SKILL.md` 가 있어야 합니다(`references/` 같은 딸린 파일도 통째로 놓입니다). 이름은 소문자 · 숫자 · `-` 2~41자이고 frontmatter 의 `name` 과 같아야 합니다. 언제 어떤 도구를 쓰는지, 도구가 없을 때 어떻게 할지를 적습니다. 도구 이름은 [붙이는 방식](#엔진에-붙이는-방식-고르기)에 맞게 적습니다.
 
 `plugins/hello-mcp/skills/hello-mcp/SKILL.md`
 
@@ -307,12 +309,12 @@ host.mcp.register({ command: 'server/hello-mcp.mjs', attach: 'server' })
 
 ## 서비스와 패널이 서버를 쓰는 법
 
-서비스는 **자기가 등록한 서버**의 도구를 `host.call('mcp.call')` 로 부릅니다(`service` 권한만으로 됩니다. 다른 플러그인의 서버는 부를 수 없고, 서버를 올리기 전에는 `permission-missing` 입니다). `mcp.call` 은 서버의 어느 도구든 부르고(`panelTools` 와 무관), 결과는 `{ text, isError }` 입니다.
+서비스는 **자기가 등록한 서버**의 도구를 `host.call('mcp.call')` 로 부릅니다(`service` 권한만으로 됩니다. 다른 플러그인의 서버는 부를 수 없고, 서버를 올리기 전에는 쓸 수 없습니다). `mcp.call` 은 서버의 어느 도구든 부르고(`panelTools` 와 무관), 결과는 `{ text, isError }` 입니다.
 
-ui-test 의 서비스가 이렇게 합니다 (발췌 — 서비스 이전 PR 기준).
+ui-test 의 서비스가 이렇게 합니다 (발췌).
 
 ```js
-host.mcp.register({ command: 'server/ui-test.mjs', env: { … }, panelTools: ['progress', 'stop', 'shot'] })
+host.mcp.register({ command: 'server/ui-test.mjs', env: { … }, panelTools: ['progress', 'stop', 'shot', …] })
 
 // 서버 도구 하나를 부른다 — 실패(isError)면 던진다
 async tool(name, args, { directory }) {
@@ -330,25 +332,16 @@ this.expose('stop', (_params, call) => this.tool('stop', {}, call))   // 패널�
 
 ## 알림을 띄우려면
 
-**MCP 서버의 도구 결과로는 앱 알림을 보낼 수 없습니다**(`panel.notify` 도 MCP 서버에서는 못 부릅니다). 도구 결과가 엔진을 거쳐 AI 에게 가서, 앱이 중간에서 꺼낼 자리가 없기 때문입니다. 대신 두 길이 있습니다.
-
-- **서비스(패널)에서** — 서버 도구 결과를 받은 뒤 서비스가 `host.call('panel.notify', …)` 를 부릅니다(패널이면 `panel.notify`). 모양과 상한은 [패널 가이드의 알림](first-panel.md#알림)을 따릅니다.
-- **`tools` 도구에서** — 한 번 실행하는 도구(`tools` 선언)는 stdout 결과 JSON 에 `notify` 를 같이 실을 수 있습니다. AI 가 부를 때도, 패널의 `tools.run` 으로 부를 때도 같은 검사 · 상한(60초에 5개)을 거치고, AI 에게는 `text` 만 갑니다.
-
-```json
-{ "text": "분석이 끝났습니다", "notify": { "title": "분석 끝", "body": "느린 쿼리 3개", "level": "success" } }
-```
-
-새 manifest 필드나 권한은 필요 없습니다.
+**MCP 서버의 도구 결과로는 앱 알림을 보낼 수 없습니다**(`panel.notify` 도 MCP 서버에서는 못 부릅니다). 도구 결과가 엔진을 거쳐 AI 에게 가서, 앱이 중간에서 꺼낼 자리가 없기 때문입니다. 대신 **서비스(패널)에서** 보냅니다 — 서버 도구 결과를 받은 뒤 서비스가 `host.call('panel.notify', …)` 를 부릅니다(패널이면 `panel.notify`). 모양과 상한은 [패널 가이드의 알림](first-panel.md#알림)을 따릅니다. 새 manifest 필드나 권한은 필요 없습니다.
 
 ## 에이전트를 같이 싣기
 
-검토 · 작성처럼 역할이 정해진 일을 AI 가 서브에이전트에게 맡기게 하려면, 에이전트 파일을 플러그인에 담고 manifest 의 `agents` 에 적습니다. 권한은 필요 없습니다.
+검토 · 작성처럼 역할이 정해진 일을 AI 가 서브에이전트에게 맡기게 하려면, 에이전트 파일을 플러그인에 담고 서비스가 `host.agents.register` 로 올립니다. `service` 권한 말고 더 필요한 권한은 없습니다.
 
-`plugins/hello-mcp/plugin.json` (일부)
+`plugins/hello-mcp/service/index.mjs` (일부)
 
-```json
-"agents": ["agents/greeting-reviewer.md"]
+```js
+host.agents.register({ name: 'greeting-reviewer', path: 'agents/greeting-reviewer.md' })
 ```
 
 `plugins/hello-mcp/agents/greeting-reviewer.md`
@@ -365,32 +358,22 @@ permission:
 You review greetings written in Korean. Point out anything rude or too casual, and suggest one better line.
 ```
 
-- 파일 형식은 프로젝트의 `.litecode/agents/*.md` 와 같습니다. frontmatter 에 `name` · `description` · `mode: subagent`(다른 mode 는 거절) · `permission`, 본문이 시스템 프롬프트입니다. `name` 이 없으면 파일 이름을 씁니다.
-- 경로는 플러그인 폴더 기준 상대 경로이고 소문자 `.md` 로 끝납니다. 규칙은 `entry` 와 같습니다(폴더 밖 · 절대 경로 · `..` 안 됨). 최대 20개, 파일 하나 256KB 까지입니다. 언어 팩 · 문법 팩에는 넣을 수 없습니다.
-- 파일이 없거나 크기를 넘거나 형식이 틀리면 `agents-invalid`(그 경로)로 설치가 거절됩니다.
-- 이름이 겹치면 프로젝트 > 사용자 > 플러그인 순으로 이깁니다. 플러그인끼리는 id 순으로 앞의 것이 이기고, 진 쪽은 경고로 남습니다.
-- 에이전트도 `scope` 를 따릅니다. `project` 플러그인의 에이전트는 켜지지 않은 프로젝트에서 숨겨집니다.
-- 켜기 · 끄기 · 설치 뒤 다음 턴 전에 엔진이 다시 읽습니다. 에이전트 설명은 매 턴 오가니 짧게 씁니다.
+- 파일 형식은 프로젝트의 `.litecode/agents/*.md` 와 같습니다. frontmatter 에 `name` · `description` · `mode: subagent`(다른 mode 는 거절) · `permission`, 본문이 시스템 프롬프트입니다. frontmatter 의 `name` 은 `register` 의 `name` 과 같아야 합니다.
+- `path`(플러그인 폴더 기준 `.md`) 대신 `content` 로 글을 바로 넘겨도 됩니다. 파일 하나 256KB 까지입니다.
+- 파일이 없거나 크기를 넘거나 형식이 틀리거나, 같은 서비스에서 이름이 겹치면 `register` 가 던집니다.
+- 이름이 겹치면 사용자 · 프로젝트 에이전트가 플러그인 것을 이깁니다. 플러그인끼리는 id 순으로 앞의 것이 이깁니다.
+- 서비스가 켜지지 않은 프로젝트에서는 부를 수 없고, 서비스가 내려가면 걷힙니다. 엔진은 다음 턴 전에 목록이 바뀐 것을 보고 다시 읽습니다. 에이전트 설명은 매 턴 오가니 짧게 씁니다.
 
-## 옛 방식 — manifest `mcp` 선언
+## 옛 방식 — manifest `mcp` · `tools` 선언 (없어짐)
 
-서비스를 모르는 옛 플러그인(chrome-browser 등)은 `plugin.json` 에 `mcp` 선언을 직접 적어 서버를 싣습니다. **병행 기간의 옛 방식이고 서비스로 옮기는 중**입니다. 새 플러그인은 위처럼 서비스로 만드세요.
+예전에는 `plugin.json` 에 `mcp` · `tools` · `skills` · `agents` 선언과 `mcp` · `tools` 권한을 직접 적었습니다. 지금 앱은 이 필드와 권한을 모르는 것으로 보고 **설치를 거절**합니다(desktop #1642). 패널이 앱 통로로 `mcp.call` · `mcp.status` 를 직접 부르는 길도 없어졌습니다.
 
-```json
-{
-  "permissions": ["mcp"],
-  "mcp": { "command": "server/hello-mcp.mjs", "env": { "HELLO_GREETING": "${storage:greeting}" } }
-}
-```
-
-- `mcp` 선언과 `mcp` 권한은 **같이만** 있어야 합니다. `command` · `args` · `env` · `idleMs` · `timeoutMs` · `panelTools` · `attach` 의 규칙은 위 [서비스 등록](#3-서비스--서버-등록)과 같습니다.
-- 패널은 앱 통로의 `mcp.call` · `mcp.status` 로 부르고, `settingsCheck` 는 `mcp` 선언이 있어야 [연결 확인] 에 쓸 수 있습니다.
-- 같은 플러그인에 manifest `mcp` 와 서비스의 `host.mcp.register` 를 둘 다 둘 수는 없습니다(서버는 플러그인에 하나).
-- 서비스로 옮길 때는 `mcp` 선언과 `mcp` 권한을 지우고 `service` 권한과 서비스 코드를 더합니다. 서버 코드는 그대로입니다.
+- 옮길 때는 `mcp` 선언 · `mcp` 권한을 지우고 `service` 권한과 서비스 코드(`host.mcp.register`)를 더합니다. 서버 코드는 그대로입니다. `skills` · `agents` 는 `host.skills.register` · `host.agents.register` 로, 한 번 실행하는 `tools` 도구는 서비스의 `host.tools.register` 나 MCP 서버 도구로 옮깁니다.
+- 패널이 서버를 부르던 코드는 서비스가 `expose` 한 메서드를 `service.call` 로 부르게 바꿉니다([위](#서비스와-패널이-서버를-쓰는-법)).
 
 ## 정리
 
-설정 칸 · [연결 확인] · 스킬을 담고, 서비스가 MCP 서버를 등록하는 플러그인을 만들었고, 서비스와 서버를 각각 한 파일로 묶었습니다. 비밀 값은 서비스가 읽지 않고 서버 환경 변수로만 갔습니다. 더 큰 예는 [sql-tuning](https://github.com/kim-taehan/lite-harness-plugins/tree/main/plugins/sql-tuning)(DB 드라이버를 같이 묶음, `settingsPer: "project"`, secret 칸)과 [ui-test](https://github.com/kim-taehan/lite-harness-plugins/tree/main/plugins/ui-test)(묶이지 않는 패키지를 `server/node_modules` 로 옆에 싣기, 진행을 `host.panel.emit` 으로 밀어 보내기)입니다. 두 플러그인의 서비스 이전이 저장소에 머지되면 원본이 이 가이드와 같은 모양입니다.
+설정 칸 · [연결 확인] · 스킬을 담고, 서비스가 MCP 서버를 등록하는 플러그인을 만들었고, 서비스와 서버를 각각 한 파일로 묶었습니다. 비밀 값은 서비스가 읽지 않고 서버 환경 변수로만 갔습니다. 더 큰 예는 [sql-tuning](https://github.com/kim-taehan/lite-harness-plugins/tree/main/plugins/sql-tuning)(DB 드라이버를 같이 묶음, `settingsPer: "project"`, secret 칸)과 [ui-test](https://github.com/kim-taehan/lite-harness-plugins/tree/main/plugins/ui-test)(묶이지 않는 패키지를 `server/node_modules` 로 옆에 싣기, 진행을 `host.panel.emit` 으로 밀어 보내기)입니다. 두 플러그인 모두 서비스로 옮겨져 원본이 이 가이드와 같은 모양입니다.
 
 ## 다음
 
