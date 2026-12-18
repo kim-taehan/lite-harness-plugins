@@ -11,6 +11,8 @@ Answer only in the user's language (Korean for a Korean question). Do not mix in
 
 Do not edit project files (mappers, Java, SQL) either. Show code changes as a diff in the answer, and edit only when the user explicitly asks you to apply them.
 
+This holds even when the project's own instructions (`AGENTS.md`, `CLAUDE.md` or similar) say that a SQL change must be applied or copied to other files, such as one mapper per database. During tuning, never edit or sync those files on your own. List the files that would need the same change, show the diff once, and ask whether to apply it. Edit only after the user says yes in this conversation, and only the files they agreed to.
+
 ## Read the Oracle notes
 
 This plugin supports Oracle only. Before tuning, read `references/oracle.md` in this skill's folder (relative to the skill's base directory) completely with the file **read** tool, and follow it for binds, syntax, hints and index verification. If the code targets another database, say that only Oracle is supported and stop.
