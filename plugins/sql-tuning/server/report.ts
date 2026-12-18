@@ -3,7 +3,7 @@
 // 안전: 비밀번호 · 접속 주소 · 호스트 · 계정은 넣지 않고(scrub), 바인드 값 중 문자열은 길이만(maskBind), 데이터 행은 받지 않는다(compare 의 행 수 · 체크섬 · 시간만).
 // 시안: scratchpad sql-tuning-report.html — CSS 와 마크업을 그대로 옮기고, 코드 비교(diff)는 시안처럼 AI 가 HTML 을 짜지 않고 두 SQL 에서 서버가 만든다.
 
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { redact } from './guard.ts'
 
@@ -12,6 +12,8 @@ export const MAX_TEXT = 200 * 1024
 const MAX_SHORT = 2000
 /** 결과서 폴더 — 표준 29번: 프로젝트 안 파일은 .litecode/plugins/<id>/ 아래에만(플러그인을 지우면 앱이 통째로 지운다) */
 export const REPORT_DIR = '.litecode/plugins/sql-tuning/reports'
+/** 0.17 까지 결과서를 쓰던 자리 — 다음 결과서를 쓸 때 REPORT_DIR 로 옮긴다 */
+export const OLD_REPORT_DIR = 'sql-tuning-reports'
 
 /** ok = 고친 SQL 을 쓴다 · hold = 고친 SQL 이 틀렸다(결과가 다름 · 나빠진 조합) · keep = 원래 SQL 을 그대로 둔다(바꿀 만큼 나아지지 않음) */
 export type Verdict = 'ok' | 'hold' | 'keep'
@@ -47,7 +49,8 @@ export interface ReportInput {
   combinations?: Combination[]
   structure_check: StructureCheck
   cause?: { title: string; text: string }
-  index?: { ddl: string; write_load: { level: Level; note: string }; other_queries: { level: Level; note: string }; effect_verified: boolean; effect_note?: string }
+  /** for — 어느 SQL 을 위한 인덱스인가. hold 면 꼭 적고, 'original' 만 남는다 */
+  index?: { ddl: string; for?: 'original' | 'rewrite'; write_load: { level: Level; note: string }; other_queries: { level: Level; note: string }; effect_verified: boolean; effect_note?: string }
   standard?: { file: string; rules_total?: number }
   rules?: { id: string; text: string; status: RuleStatus; where?: string }[]
   limits?: string[]
@@ -58,6 +61,10 @@ export interface ReportInput {
 export type Parsed = { ok: true; input: ReportInput; notices: string[] } | { ok: false; error: string }
 
 // ── 입력 검사 ─────────────────────────────────────────────────────────────────
+
+/** 설명 글에 섞이면 안 되는 문자 — 사내 모델이 아랍 문자 · 한자 · 가나 등을 섞어 쓰는 일이 있다. SQL · 실행계획 · 파일 이름 칸은 보지 않는다 */
+const FOREIGN = /[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF]+/
+const CODE_KEYS = new Set(['original_sql', 'candidate_sql', 'before', 'after', 'ddl', 'checksum', 'code', 'file', 'op', 'detail'])
 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -72,6 +79,11 @@ class Check {
     }
     if (typeof value !== 'string') {
       this.errors.push(`${at}${key} must be a string`)
+      return undefined
+    }
+    const foreign = CODE_KEYS.has(key) ? null : FOREIGN.exec(value)
+    if (foreign) {
+      this.errors.push(`${at}${key} contains characters that are neither Korean nor English ("${foreign[0]}") — rewrite it in Korean`)
       return undefined
     }
     if (value.length > max) {
@@ -270,8 +282,9 @@ export function parseReport(args: Record<string, unknown>): Parsed {
     const otherNote = other && c.str(other, 'note', 'index.other_queries.', true, 1000)
     if (typeof index['effect_verified'] !== 'boolean') c.errors.push('index.effect_verified is required (true only when you measured the effect)')
     const effectNote = c.str(index, 'effect_note', 'index.', false, 1000)
+    const forWhat = c.oneOf(index, 'for', 'index.', ['original', 'rewrite'], false)
     if (ddl && loadLevel && loadNote && otherLevel && otherNote && typeof index['effect_verified'] === 'boolean') {
-      input.index = { ddl, write_load: { level: loadLevel, note: loadNote }, other_queries: { level: otherLevel, note: otherNote }, effect_verified: index['effect_verified'], ...(effectNote && { effect_note: effectNote }) }
+      input.index = { ddl, write_load: { level: loadLevel, note: loadNote }, other_queries: { level: otherLevel, note: otherNote }, effect_verified: index['effect_verified'], ...(forWhat && { for: forWhat }), ...(effectNote && { effect_note: effectNote }) }
     }
   }
   const standard = c.obj(args, 'standard', '', false)
@@ -307,11 +320,16 @@ export function parseReport(args: Record<string, unknown>): Parsed {
   }
   if (verdict === 'keep' && sets.some((set) => !same(set))) c.errors.push("verdict is 'keep' but a compare set returned different rows or checksum — use 'hold' (the candidate is wrong) and fill cause")
   if ((verdict === 'hold' || verdict === 'keep') && !input.cause) c.errors.push(`cause is required when verdict is '${verdict}' (${verdict === 'hold' ? 'what went wrong' : 'why the original SQL stays'}, from the tool results)`)
+  if (verdict === 'hold' && input.index && !input.index.for) c.errors.push("index.for is required when verdict is 'hold' — 'original' if the index is for the original SQL (it is kept), 'rewrite' if it is for the held candidate (it is left out)")
   if (c.errors.length) return { ok: false, error: `report input is not valid:\n- ${c.errors.join('\n- ')}\nFill the fields from the tool results (compare, explain, impact_check); do not guess.` }
 
-  if (verdict === 'hold' && input.index) {
+  if (verdict === 'hold' && input.index?.for === 'rewrite') {
     delete input.index
     c.notices.push('index was left out because the verdict is hold — no index proposal is made for an unconfirmed rewrite.')
+  }
+  if (verdict === 'ok' && input.index && !input.index.effect_verified) {
+    delete input.index
+    c.notices.push('index was left out — the rewrite already clears the success bar and the index effect was not measured. Stop at the rewrite; propose an index in a separate run only if it is still needed.')
   }
   if (verdict === 'ok' && input.cause) {
     delete input.cause
@@ -765,7 +783,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     : keep
       ? '고친 SQL 을 실제로 돌려 봤지만 바꿀 만큼 나아지지 않아 원래 SQL 을 그대로 씁니다. 코드는 고치지 않아도 됩니다. 비용 · 시간은 참고로만 적었습니다. 이유는 아래 상자에 있습니다.'
     : differing.length
-      ? '고친 SQL 을 그대로 쓰면 조회 결과가 달라집니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 코드에 반영하지 마세요.'
+      ? `비교한 바인드 값 ${input.compare.length}개 중 ${differing.length}개에서 고친 SQL 의 결과가 원래와 달랐습니다. 그래서 이번에는 반영하지 않습니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 왜 달랐는지는 아래 상자에 있습니다.`
       : '이 고친 SQL 은 적용을 권하지 않습니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 이유는 아래 원인 상자에 있습니다.'
   const lessBlocks = b1 <= b0 ? `${pct(b0, b1)}% 줄어듦` : `${pct(b1, b0)}% 늘어남`
   const firstCell = blocks
@@ -803,7 +821,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     ${extra('Temp 사용', metrics.tempKb, size)}</dl>`
     : ''
   const verdict = `<section class="verdict" aria-label="한 줄 결론">
-    <div class="state">${ok ? '<span class="chip ok">개선 성공</span>' : keep ? '<span class="chip off">원래 SQL 유지</span>' : '<span class="chip bad">적용 보류</span>'}<span>${ok ? (input.index ? '인덱스는 만들지 않았고, 제안만 합니다' : '인덱스는 만들지 않았고, SQL 만 고쳤습니다') : keep && input.index ? '원래 SQL 은 그대로 두고, 인덱스만 제안합니다' : '원래 SQL 은 그대로 둡니다'}</span></div>
+    <div class="state">${ok ? '<span class="chip ok">개선 성공</span>' : keep ? '<span class="chip off">원래 SQL 유지</span>' : '<span class="chip bad">적용 보류</span>'}<span>${ok ? (input.index ? '인덱스는 만들지 않았고, 제안만 합니다' : '인덱스는 만들지 않았고, SQL 만 고쳤습니다') : keep && input.index ? '원래 SQL 은 그대로 두고, 인덱스만 제안합니다' : input.index ? '고친 SQL 은 보류하고, 원래 SQL 에 인덱스만 제안합니다' : '원래 SQL 은 그대로 둡니다'}</span></div>
     <p class="line">${line}</p>
     <p class="next">${next}</p>
     <dl class="readout">${cells}</dl>${cells2}
@@ -873,7 +891,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     const effect = i.effect_verified
       ? `<div class="r"><div class="k">예상 효과<span class="chip ok">확인함</span></div><p class="t">${clean(i.effect_note ?? '')}</p></div>`
       : `<div class="r"><div class="k">예상 효과<span class="chip off">확인 못 함</span></div><p class="t">${clean(i.effect_note ?? '만들기 전이라 실행계획으로 효과를 확인하지 못했습니다.')}</p></div>`
-    return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">06</span>인덱스 제안</h2><span class="meta">영향 확인(impact_check)까지 한 결과</span></div>
+    return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">06</span>인덱스 제안</h2><span class="meta">${ok ? '' : '<span class="chip off">원래 SQL 기준</span> '}영향 확인(impact_check)까지 한 결과</span></div>
     <div class="ddl"><span class="chip warn">제안만 · 실행하지 않음</span><code>${clean(i.ddl)}</code></div>
     <div class="impact">${row('쓰기 부하', i.write_load.level, i.write_load.note)}${row('기존 쿼리 영향', i.other_queries.level, i.other_queries.note)}${effect}</div></section>`
   }
@@ -988,10 +1006,29 @@ async function reportBase(root: string): Promise<string> {
   return dir
 }
 
+/** 옛 자리(OLD_REPORT_DIR)의 <시각> 폴더를 REPORT_DIR 로 옮긴다 — 링크 · 이름이 겹치는 것은 두고, 비면 옛 폴더를 지운다. 실패해도 새 결과서 쓰기는 막지 않는다 */
+async function moveOldReports(root: string, base: string): Promise<void> {
+  const old = path.join(root, OLD_REPORT_DIR)
+  const info = await lstat(old).catch(() => undefined)
+  if (!info || info.isSymbolicLink() || !info.isDirectory()) return
+  for (const name of await readdir(old)) {
+    if (!/^\d{8}-\d{6}(-\d+)?$/.test(name)) continue
+    const from = path.join(old, name)
+    const entry = await lstat(from)
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+    const to = path.join(base, name)
+    if (await lstat(to).catch(() => undefined)) continue
+    await rename(from, to)
+  }
+  await rm(path.join(old, '.gitignore-asked'), { force: true })
+  await rmdir(old).catch(() => undefined)
+}
+
 /** 프로젝트 폴더 아래 REPORT_DIR/<시각>/index.html 로 쓰고 프로젝트 기준 경로를 돌려준다 */
 export async function writeReport(cwd: string, html: string, now: Date, meta?: (id: string) => ReportMeta): Promise<string> {
   const root = await realpath(cwd)
   const base = await reportBase(root)
+  await moveOldReports(root, base).catch(() => undefined)
   for (let attempt = 0; attempt < 100; attempt++) {
     const dir = path.join(base, attempt ? `${stamp(now)}-${attempt + 1}` : stamp(now))
     try {

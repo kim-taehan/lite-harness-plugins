@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -372,14 +372,72 @@ describe('입력 검사', () => {
     expect(buildMeta({ ...win, verdict: 'keep', cause: { title: 't', text: 'x' } }, 'id', new Date(), [])).toMatchObject({ verdict: 'keep', cause: { title: 't' } })
   })
 
-  it('hold 에 인덱스 제안이 오면 빼고 알린다', () => {
-    const parsed = parseReport({ ...hold, index: win.index })
-    expect(parsed.ok && parsed.input.index).toBeUndefined()
-    expect(parsed.ok && parsed.notices.join(' ')).toContain('index was left out')
+  it('hold 의 인덱스 제안은 for 가 있어야 하고, rewrite 면 빼고 original 이면 남긴다', () => {
+    const missing = parseReport({ ...hold, index: win.index })
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.error).toContain('index.for is required')
+    const rewrite = parseReport({ ...hold, index: { ...win.index, for: 'rewrite' } })
+    expect(rewrite.ok && rewrite.input.index).toBeUndefined()
+    expect(rewrite.ok && rewrite.notices.join(' ')).toContain('index was left out')
+    const original = parseReport({ ...hold, index: { ...win.index, for: 'original' } })
+    expect(original.ok && original.input.index?.for).toBe('original')
+    const html = original.ok ? render(original.input) : ''
+    expect(html).toContain('고친 SQL 은 보류하고, 원래 SQL 에 인덱스만 제안합니다')
+    expect(html).toContain('원래 SQL 기준')
+    expect(html).not.toContain('이번에는 제안이 없습니다')
+  })
+
+  it('hold 의 다음 할 일은 결과가 달랐다는 사실만 적고 이유는 원인 상자에 맡긴다', () => {
+    const html = render(hold)
+    expect(html).toMatch(/비교한 바인드 값 \d+개 중 \d+개에서 고친 SQL 의 결과가 원래와 달랐습니다/)
+    expect(html).not.toContain('코드에 반영하지 마세요')
+  })
+
+  it('ok 에 효과를 재지 않은 인덱스 제안은 빼고, 잰 것은 남긴다', () => {
+    const unmeasured = parseReport({ ...win, index: { ...win.index, effect_verified: false } })
+    expect(unmeasured.ok && unmeasured.input.index).toBeUndefined()
+    expect(unmeasured.ok && unmeasured.notices.join(' ')).toContain('Stop at the rewrite')
+    const measured = parseReport({ ...win, index: { ...win.index, effect_verified: true, effect_note: '개발 DB 에서 확인' } })
+    expect(measured.ok && measured.input.index?.effect_verified).toBe(true)
+  })
+
+  it('설명 칸에 아랍 문자 · 한자 · 가나가 섞이면 거절하고, SQL 칸은 보지 않는다', () => {
+    for (const text of ['조회가 تم 끝났습니다', '一起做 합니다', 'テスト 입니다']) {
+      const bad = parseReport({ ...hold, cause: { title: '원인', text } })
+      expect(bad.ok, text).toBe(false)
+      if (!bad.ok) expect(bad.error).toContain('cause.text contains characters that are neither Korean nor English')
+    }
+    const sql = parseReport({ ...win, candidate_sql: `${win.candidate_sql} -- 中文 주석` })
+    expect(sql.ok).toBe(true)
   })
 })
 
 describe('파일 쓰기', () => {
+  it('옛 sql-tuning-reports/<시각>/ 을 새 자리로 옮기고, 비면 옛 폴더를 지운다', async () => {
+    const cwd = temp()
+    const old = path.join(cwd, 'sql-tuning-reports')
+    for (const name of ['20261101-090000', '20261102-090000']) {
+      mkdirSync(path.join(old, name), { recursive: true })
+      writeFileSync(path.join(old, name, 'index.html'), name)
+    }
+    writeFileSync(path.join(old, '.gitignore-asked'), '')
+    await writeReport(cwd, 'new', at)
+    const base = path.join(cwd, '.litecode/plugins/sql-tuning/reports')
+    expect(readdirSync(base).filter((name) => !name.startsWith('.')).sort()).toEqual(['20261101-090000', '20261102-090000', '20261109-143205'])
+    expect(readFileSync(path.join(base, '20261101-090000', 'index.html'), 'utf8')).toBe('20261101-090000')
+    expect(existsSync(old)).toBe(false)
+  })
+
+  it('옛 폴더에 이름이 겹치거나 모르는 것이 있으면 그것은 두고 옛 폴더도 남긴다', async () => {
+    const cwd = temp()
+    const old = path.join(cwd, 'sql-tuning-reports')
+    mkdirSync(path.join(old, '20261101-090000'), { recursive: true })
+    mkdirSync(path.join(cwd, '.litecode/plugins/sql-tuning/reports/20261101-090000'), { recursive: true })
+    writeFileSync(path.join(old, 'memo.txt'), '내 메모')
+    await writeReport(cwd, 'new', at)
+    expect(readdirSync(old).sort()).toEqual(['20261101-090000', 'memo.txt'])
+  })
+
   it('프로젝트 폴더 아래 .litecode/plugins/sql-tuning/reports/<시각>/index.html 로 쓰고 같은 초면 번호를 붙인다', async () => {
     const cwd = temp()
     expect(await writeReport(cwd, 'a', at)).toBe('.litecode/plugins/sql-tuning/reports/20261109-143205/index.html')

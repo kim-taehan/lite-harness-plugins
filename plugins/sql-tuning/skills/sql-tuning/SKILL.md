@@ -165,10 +165,11 @@ When a tuning is finished, call `report` once **on your own, without asking** (t
 - Always add to `limits` that the numbers come from the development database with its row counts (from `table_info`), and that the plan can differ in production when the data volume or statistics differ.
 - Put anything you estimated, not measured, in `estimates` with the reason. An index that does not exist cannot be measured, so `index.effect_verified` is normally `false`. Put what you could not check in `unknown`.
 - `verdict`:
-  - `ok`: every compare set returned the same result and the candidate is clearly better (step 3). The tool refuses `ok` otherwise.
+  - `ok`: every compare set returned the same result and the candidate is clearly better (step 3). The tool refuses `ok` otherwise. Stop at the rewrite: leave out `index` unless you measured its effect — the tool drops an unmeasured index with `ok`.
   - `keep`: the candidate returned the same result but is not clearly better, or pays for its gain (more buffers, disk, temp or PGA). The original SQL stays. Fill `cause` with why, using the numbers (for example "time −0.9%, buffers −1.8%: within noise"). You may still give `index` when you propose an index for the original SQL.
-  - `hold`: the candidate is wrong — a compare set returned different rows, or a condition combination got worse. Fill `cause` honestly, including what you could not check.
+  - `hold`: the candidate is wrong — a compare set returned different rows, or a condition combination got worse. Fill `cause` honestly, including what you could not check. If you still propose an index for the original SQL, set `index.for` to `original`; an index for the held candidate (`rewrite`) is left out.
   - Never leave out a failed compare set.
 - Fill `standard` and `rules` only from the standard you actually read; if none is installed, omit both.
 - Use no personal data: do not put real names, emails or other values in `label`, and keep literals with personal data out of the SQL (use bind variables). Never put passwords or connection details anywhere. The server hides string bind values and connection details, but it cannot know what else is personal.
+- Write every text field in Korean. The tool refuses a field that contains other scripts (Arabic, Chinese characters, kana and so on); SQL, plans and DDL are not checked.
 - If the tool returns an error, fix the named fields from the tool results; do not invent values. Do not say the report exists until the tool result shows its path, then tell the user that path. If the result suggests adding the folder to `.gitignore`, ask the user; do not edit the file yourself.

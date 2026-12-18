@@ -102,8 +102,8 @@ const REPORT_SCHEMA = {
     cause: { type: 'object', description: "Required when verdict is 'hold' (what went wrong) or 'keep' (why the original SQL stays), from tool results. Say what you could not check.", properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'] },
     index: {
       type: 'object',
-      description: "Index proposal (verdict 'ok', or 'keep' for an index on the original SQL). Proposal only — nothing was created.",
-      properties: { ddl: { type: 'string' }, write_load: LEVEL_NOTE('Write volume from impact_check.'), other_queries: LEVEL_NOTE('Other recorded queries and overlapping indexes from impact_check.'), effect_verified: { type: 'boolean', description: 'true only if you measured the effect. An index that does not exist cannot be measured, so normally false.' }, effect_note: { type: 'string' } },
+      description: "Index proposal. Proposal only — nothing was created. With 'ok' it is dropped unless effect_verified (stop at the rewrite when it already clears the bar). With 'keep' it is for the original SQL. With 'hold' set for: 'original' to keep an index for the original SQL.",
+      properties: { ddl: { type: 'string' }, for: { type: 'string', enum: ['original', 'rewrite'], description: "Which SQL the index serves. Required with verdict 'hold'." }, write_load: LEVEL_NOTE('Write volume from impact_check.'), other_queries: LEVEL_NOTE('Other recorded queries and overlapping indexes from impact_check.'), effect_verified: { type: 'boolean', description: 'true only if you measured the effect. An index that does not exist cannot be measured, so normally false.' }, effect_note: { type: 'string' } },
       required: ['ddl', 'write_load', 'other_queries', 'effect_verified'],
     },
     standard: { type: 'object', description: 'The company SQL standard you used. Omit when none is installed — the report then says "no standard verdict".', properties: { file: { type: 'string' }, rules_total: { type: 'number' } }, required: ['file'] },
