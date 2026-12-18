@@ -34,13 +34,20 @@ function turnStopReason(outcome) {
   return outcome === 'failed' ? 'turnFailed' : outcome === 'interrupted' ? 'turnInterrupted' : undefined
 }
 
+/** 입력창 위에 보일 받아쓴 글 — 확정 글과 임시 글. 들은 글이 없으면(보내는 중 · 끝남 · 다시 연 뒤) null 로 지운다. 누른 프로젝트의 대화에서만 보인다 */
+function liveOf(active) {
+  const { final, tentative } = active?.live ?? { final: '', tentative: '' }
+  if (final === '' && tentative === '') return null
+  return { text: final, tentative, ...(active.directory !== undefined && { directory: active.directory }) }
+}
+
 export class VoiceInput {
   /**
    * @param deps.speech      Speech (speech.mjs)
    * @param deps.microphone  host.microphone
    * @param deps.compose     (text, send, directory) → Promise — 입력창에 넣기(send false) · 보내기(send true)
    * @param deps.notify      ({ tone: 'info' | 'error', key, code? }) — 앱 알림으로 낸다
-   * @param deps.changed     (view) — 버튼 모양을 다시 그린다. view: { phase, autoSend?, countdown, sending }
+   * @param deps.changed     (view) — 버튼 모양을 다시 그린다. view: { phase, autoSend?, countdown, sending, live }
    */
   constructor({ speech, microphone, compose, notify, changed }) {
     this.speech = speech
@@ -151,7 +158,10 @@ export class VoiceInput {
 
   /** 음성 대화 — 말 끝이면 카운트다운을 걸고(끝나면 보낸다), 다시 말하면 거둔다 */
   listen(active, partial) {
+    const before = active.live
     active.live = partial
+    // 조각(0.1초)마다 오지만 글이 바뀔 때만 다시 그린다
+    if ((before?.final ?? '') !== partial.final || (before?.tentative ?? '') !== partial.tentative) this.show(this.phase)
     if (!active.autoSend || active.stopping) return
     const left = countdownLeft(partial)
     if (left === undefined) {
@@ -287,6 +297,6 @@ export class VoiceInput {
   show(phase) {
     this.phase = phase
     const active = this.flight
-    this.changed({ phase, autoSend: active?.autoSend, countdown: active?.countdown !== undefined, sending: active?.sending === true })
+    this.changed({ phase, autoSend: active?.autoSend, countdown: active?.countdown !== undefined, sending: active?.sending === true, live: liveOf(active) })
   }
 }

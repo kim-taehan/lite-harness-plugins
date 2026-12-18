@@ -245,3 +245,61 @@ describe('실패', () => {
     expect(fake.microphoneOpen()).toBe(false)
   })
 })
+
+describe('말하는 동안의 글 (입력창 위)', () => {
+  it('말하는 동안 누른 프로젝트에 보이고, 보내면 지우고, 다음 말은 새로 보인다 — 입력창에는 넣지 않는다', async () => {
+    const { fake, composed, button, listen } = start({ text: '안녕' })
+    await listen()
+    expect(button().live).toBeUndefined()
+    await say(fake, voiced, 8)
+    await expect.poll(() => button().live).toEqual({ text: '', tentative: '안녕', directory: DIR })
+    expect(composed).toEqual([])
+    await say(fake, quiet, 2)
+    await expect.poll(() => button().live).toEqual({ text: '안녕', directory: DIR })
+    await say(fake, quiet, 10)
+    await expect.poll(() => composed).toEqual([{ text: '안녕', send: true }])
+    await expect.poll(() => button().live).toBeUndefined()
+    expect(button().active).toBe(true)
+    await say(fake, voiced, 8)
+    await expect.poll(() => button().live?.tentative).toBe('안녕')
+  })
+
+  it('같은 글이면 버튼을 다시 바꾸지 않는다', async () => {
+    const { fake, button, listen } = start({ text: '안녕', settings: { autoSend: '끄기' } })
+    let updates = 0
+    const update = fake.host.composer.update
+    fake.host.composer.update = (id, change) => void (updates++, update(id, change))
+    await listen()
+    await say(fake, voiced, 8)
+    await expect.poll(() => button().live?.tentative).toBe('안녕')
+    const shown = updates
+    await say(fake, voiced, 10)
+    expect(updates).toBe(shown)
+  })
+
+  it('받아쓰기를 끝내 입력창에 넣으면 지운다', async () => {
+    const { fake, composed, button, listen, press } = start({ text: '안녕', settings: { autoSend: '끄기' } })
+    await listen()
+    await say(fake, voiced, 8)
+    await expect.poll(() => button().live).toBeDefined()
+    await press()
+    await expect.poll(() => composed).toEqual([{ text: '안녕', send: false }])
+    expect(button().live).toBeUndefined()
+  })
+
+  it('엔진이 죽어도 지운다', async () => {
+    const { fake, notices, button, press } = start({ workers: 'process' })
+    await press()
+    await expect.poll(() => fake.processes().length).toBe(1)
+    const engine = fake.processes()[0]!
+    engine.send({ type: 'ready', loadMs: 1 })
+    await expect.poll(() => button().active && fake.microphoneOpen()).toBe(true)
+    fake.pushMicrophone(voiced())
+    await expect.poll(() => engine.posted.some((sent) => (sent as { type: string }).type === 'stream-feed')).toBe(true)
+    engine.send({ type: 'partial', id: 1, final: '들은 글', tentative: '', speaking: true, silentMs: 0, inferMs: 1 })
+    await expect.poll(() => button().live?.text).toBe('들은 글')
+    engine.exit(1)
+    await expect.poll(() => notices.length).toBe(1)
+    expect(button().live).toBeUndefined()
+  })
+})
