@@ -36,7 +36,7 @@
 | 플러그인 | 설정 · 비밀 | `storage` | `host.db` | 프로젝트 파일 | 앱 데이터 폴더 |
 |---|---|---|---|---|---|
 | ui-test (0.7) | 대상 주소 · 계정 · 비밀번호 | 패널 기본값(`prefs`) | 시나리오 목록 · 수행 기록 · 요청 · 화면 | `.litecode/plugins/ui-test/scenarios/` 시나리오 md · 생성 코드, `.litecode/plugins/ui-test/reports/` 결과서 · 가이드 · PDF (0.6 의 `ui-tests/` 는 한 번 가져오기만 하고 지우지 않음) | `shots/` 스크린샷 |
-| sql-tuning | DB 연결 정보 · 비밀번호 | — | — | `.litecode/plugins/sql-tuning/reports/<시각>/` 결과서(0.13 까지는 `sql-tuning-reports/` — 옛 결과서는 그 자리에 남음) · `.litecode/sql-standard.md` 사용자가 팀과 공유하는 표준(폴더 밖) | — |
+| sql-tuning | DB 연결 정보 · 비밀번호 | — | — | `.litecode/plugins/sql-tuning/reports/<시각>/` 결과서(0.17 까지는 `sql-tuning-reports/` — 옛 결과서는 그 자리에 남음) · `.litecode/sql-standard.md` 사용자가 팀과 공유하는 표준(폴더 밖) | — |
 | token-pet | — | 빛톨 상태(`state`) | (필요해지면 도감 · 이름) | — | — |
 - **모든 플러그인이 이 기준을 따릅니다.** 옛 위치에 이미 만든 파일은 지우지 않고 읽기만 하거나 한 번 가져옵니다.
 

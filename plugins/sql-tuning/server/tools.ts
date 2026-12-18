@@ -444,7 +444,7 @@ export function createTools(adapter: () => Promise<Adapter>, options: ToolOption
     {
       name: 'report',
       description:
-        'Write the final tuning report as one HTML file in the project folder (sql-tuning-reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length.',
+        'Write the final tuning report as one HTML file in the project folder (.litecode/plugins/sql-tuning/reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length.',
       inputSchema: REPORT_SCHEMA,
       async run(args) {
         const parsed = parseReport(args)
@@ -463,7 +463,7 @@ export function createTools(adapter: () => Promise<Adapter>, options: ToolOption
     },
     {
       name: 'delete_report',
-      description: 'Panel only (after the user confirmed): delete one saved tuning report folder (sql-tuning-reports/<id>/). Not for the AI — never call it yourself.',
+      description: 'Panel only (after the user confirmed): delete one saved tuning report folder (.litecode/plugins/sql-tuning/reports/<id>/). Not for the AI — never call it yourself.',
       inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Report folder name, for example 20261110-090333.' } }, required: ['id'] },
       async run(args) {
         try {

@@ -10,7 +10,8 @@ import { redact } from './guard.ts'
 /** 글 하나(SQL · 실행계획)의 상한 — 넘으면 잘라 표시하고 알린다 */
 export const MAX_TEXT = 200 * 1024
 const MAX_SHORT = 2000
-export const REPORT_DIR = 'sql-tuning-reports'
+/** 결과서 폴더 — 표준 29번: 프로젝트 안 파일은 .litecode/plugins/<id>/ 아래에만(플러그인을 지우면 앱이 통째로 지운다) */
+export const REPORT_DIR = '.litecode/plugins/sql-tuning/reports'
 
 export type Verdict = 'ok' | 'hold'
 export type Level = 'low' | 'medium' | 'high' | 'unknown'
@@ -906,7 +907,6 @@ const inside = (root: string, target: string): boolean => {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
 }
 
-/** 프로젝트 폴더 아래 sql-tuning-reports/<시각>/index.html 로 쓰고 프로젝트 기준 경로를 돌려준다. 실제 경로(심볼릭 링크 풀어서)가 프로젝트 밖이면 거절한다 */
 /** 결과서 폴더에 같이 쓰는 작은 요약(meta.json) — 패널의 튜닝 이력 목록이 이것만 읽는다. 비밀 · 접속 정보 · 데이터 행 없음(결과서와 같은 scrub) */
 export interface ReportMeta {
   v: 1
@@ -948,11 +948,23 @@ export function buildMeta(input: ReportInput, id: string, at: Date, hide: string
   }
 }
 
+/** REPORT_DIR 을 마디마다 만든다 — 만들기 전에 마디가 링크이거나 폴더가 아니면 거절한다(링크를 따라 프로젝트 밖에 폴더를 만들지 않게) */
+async function reportBase(root: string): Promise<string> {
+  let dir = root
+  for (const part of REPORT_DIR.split('/')) {
+    dir = path.join(dir, part)
+    const info = await lstat(dir).catch(() => undefined)
+    if (!info) await mkdir(dir).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error })
+    else if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(`${REPORT_DIR} is a link or not a folder — refusing to write there.`)
+  }
+  if ((await realpath(dir)) !== dir) throw new Error(`${REPORT_DIR} resolves outside the project folder — refusing to write there.`)
+  return dir
+}
+
+/** 프로젝트 폴더 아래 REPORT_DIR/<시각>/index.html 로 쓰고 프로젝트 기준 경로를 돌려준다 */
 export async function writeReport(cwd: string, html: string, now: Date, meta?: (id: string) => ReportMeta): Promise<string> {
   const root = await realpath(cwd)
-  const base = path.join(root, REPORT_DIR)
-  await mkdir(base, { recursive: true })
-  if (!inside(root, await realpath(base))) throw new Error(`${REPORT_DIR} resolves outside the project folder — refusing to write there.`)
+  const base = await reportBase(root)
   for (let attempt = 0; attempt < 100; attempt++) {
     const dir = path.join(base, attempt ? `${stamp(now)}-${attempt + 1}` : stamp(now))
     try {
@@ -985,7 +997,7 @@ export async function removeReport(cwd: string, id: string): Promise<string[]> {
   } catch {
     throw new Error(`not-found: there is no ${REPORT_DIR} folder.`)
   }
-  if (!inside(root, baseReal)) throw new Error(`unsafe: ${REPORT_DIR} resolves outside the project folder.`)
+  if (baseReal !== base) throw new Error(`unsafe: ${REPORT_DIR} resolves outside the project folder.`)
   const dir = path.join(baseReal, id)
   let info
   try {

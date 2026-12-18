@@ -294,7 +294,7 @@ textarea:focus{outline:0;box-shadow:0 0 0 1.5px var(--probe),0 0 0 4px var(--pro
 <input id="picker" type="file" accept=".md,.markdown,text/markdown" hidden>
 
 <script>
-// SQL 튜닝 패널 (#1232, 목록 시안 2026-11-10) — 튜닝 이력 목록이 주인공: 프로젝트 sql-tuning-reports/ 의 결과서마다 meta.json 한 줄. 연결 · 사내 SQL 표준은 맨 위 한 줄(눌러서 펼침).
+// SQL 튜닝 패널 (#1232, 목록 시안 2026-11-10) — 튜닝 이력 목록이 주인공: 프로젝트 .litecode/plugins/sql-tuning/reports/ 의 결과서마다 meta.json 한 줄. 연결 · 사내 SQL 표준은 맨 위 한 줄(눌러서 펼침).
 // 이력은 서비스의 `reports` 소식(결과서 폴더가 바뀜)과 패널이 다시 보일 때 읽는다. 규격은 .interface-design/system.md.
 // 표준: 프로젝트 파일 `.litecode/sql-standard.md`(팀이 커밋해 같이 씀, 권한 projectWrite) 가 있으면 그것, 없으면 zip 에 든 스킬의
 // references/sql-standard.md(플러그인 기본). 스킬도 같은 순서로 읽는다. 연결: 앱이 가진 설정 칸 값의 요약(비밀번호는 저장됐나만) ·
@@ -305,10 +305,9 @@ const PROJECT_FILE = '.litecode/sql-standard.md'
 const BUNDLED = { skill: 'sql-tuning', path: 'references/sql-standard.md' }
 const RULE_ID = /\b[A-Z]{2,5}-\d{1,4}\b/
 const PREVIEW_RULES = 3
-const REPORTS = 'sql-tuning-reports'
+const REPORTS = '.litecode/plugins/sql-tuning/reports'
 const REPORT_LIMIT = 30 // 최신 이만큼의 meta.json 만 읽는다
-const QUIET_MS = 1500 // 마지막 소식 뒤 이만큼 조용하면 읽는다
-const MAX_WAIT_MS = 5000 // 소식이 계속 와도 첫 소식 뒤 이 안에는 읽는다
+const POLL_MS = 5000 // 패널이 보이는 동안 이 간격으로 폴더 이름만 본다 — 앱은 숨김 폴더(.litecode)의 파일 바뀜을 알리지 않는다
 const SLOW_MS = 300 // 읽기가 이보다 오래 걸릴 때만 "읽는 중…"
 const MARK_MS = 6000 // 새로 · 바뀜 칩이 보이는 시간
 const LABELS = { host: '호스트', port: '포트', service: '서비스 이름', user: '아이디', password: '비밀번호', schema: '스키마' }
@@ -336,10 +335,7 @@ const waiting = new Map()
 addEventListener('message', (event) => {
   const data = event.data
   if (event.source !== parent || !data || data.litecode !== 1) return
-  if (data.event) {
-    if (data.event === 'service.reports') onReportsNews()
-    return
-  }
+  if (data.event) return
   if (!waiting.has(data.id)) return
   const done = waiting.get(data.id)
   waiting.delete(data.id)
@@ -586,7 +582,7 @@ function cancelConfirm() {
   document.querySelector(kind === 'reset' ? '[data-fk=resetask]' : '[data-fk=pick]')?.focus()
 }
 
-// --- 튜닝 이력 (sql-tuning-reports/<YYYYMMDD-HHMMSS>[-n]/ 의 meta.json 을 읽어 줄로 — 최신 30개만) ---
+// --- 튜닝 이력 (.litecode/plugins/sql-tuning/reports/<YYYYMMDD-HHMMSS>[-n]/ 의 meta.json 을 읽어 줄로 — 최신 30개만) ---
 
 const FOLDER_NAME = /^\d{8}-\d{6}(-\d+)?$/
 const reportFile = (id) => `${REPORTS}/${id}/index.html`
@@ -686,17 +682,18 @@ async function readReports() {
   }
 }
 
-// 서비스의 `reports` 소식 — 마지막 소식 뒤 1.5초 조용하면 한 번, 계속 와도 첫 소식 뒤 5초 안에는 반드시 한 번 읽는다
-let firstNews
-let debounce
-function onReportsNews() {
-  const now = Date.now()
-  firstNews ??= now
-  clearTimeout(debounce)
-  debounce = setTimeout(() => {
-    firstNews = undefined
-    if (!document.hidden) void readReports()
-  }, Math.max(0, Math.min(QUIET_MS, firstNews + MAX_WAIT_MS - now)))
+// 새 결과서 살피기 — 폴더 이름 목록이 지난 목록과 다르거나 방금(1분 안) 생긴 줄의 meta.json 을 아직 못 읽었을 때만 전부 다시 읽는다
+async function pollReports() {
+  if (document.hidden || reading || !state.list || state.load === 'off') return
+  try {
+    const listing = await call('project.listDir', { path: REPORTS })
+    const names = (listing?.entries ?? []).filter((entry) => entry.dir && FOLDER_NAME.test(entry.name)).map((entry) => entry.name).sort().reverse()
+    const known = state.list.rows.map((row) => row.id)
+    const stale = names.length !== state.list.total || names.slice(0, REPORT_LIMIT).some((name, i) => name !== known[i]) || state.list.rows.some((row) => !row.meta && Date.now() - row.at < 60000)
+    if (stale) void readReports()
+  } catch {
+    if (state.list.total > 0) void readReports() // 폴더가 사라졌다(전부 지움) — 다시 읽어 비운다
+  }
 }
 
 const ago = (ms) => {
@@ -1355,7 +1352,7 @@ setInterval(() => {
 }, 60000)
 
 void load()
-void rawCall('events.subscribe', { events: ['service.reports'] }).catch(() => {})
+setInterval(() => void pollReports(), POLL_MS)
 </script>
 </body>
 </html>
