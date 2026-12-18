@@ -5,9 +5,9 @@ lite-harness-desktop 앱에 까는 플러그인의 원본과 카탈로그.
 
 ## 먼저 가이드를 읽는다
 플러그인은 보통의 웹·npm 개발과 다르다. zip 하나에 `plugin.json` 을 넣어 앱이 검사해서 깔고,
-패널은 샌드박스 iframe 안에서 앱 통로(postMessage)로만 바깥에 닿고, 코드를 가진 플러그인은 **서비스**(`service` 선언 — 앱 프로세스 안에서 도는 한 파일 번들)가 기본이다(desktop #1614).
-패널은 `service.call` 한 통로로 서비스에 말하고 서비스가 `host.call` 로 앱 기능을 부른다. 옛 선언 방식(`type: locale/grammar`, 패널이 앱 통로로 직접 부르기)은 desktop 이 지우기 전까지 병행하고,
-별도 프로세스가 맞는 일(오래 걸리는 일 · 비밀 · 무거운 라이브러리)은 `mcp`·`tools`·`lsp` 선언이나 서비스가 `host.mcp.register` 로 올린 MCP 서버(앱의 Node 로 뜬다)가 맡는다.
+패널은 샌드박스 iframe 안에서 앱 통로(postMessage)로만 바깥에 닿고, 코드를 가진 플러그인은 **서비스**(`service` 선언 — 앱 프로세스 안에서 도는 한 파일 번들)로만 만든다(desktop #1614 · #1642).
+패널은 `service.call` 한 통로로 서비스에 말하고 서비스가 `host.call` 로 앱 기능을 부른다. 옛 선언(`type` · `mcp` · `tools` · `lsp` · `skills` · `agents`)과 패널이 앱 기능을 직접 부르는 길은 없어졌다.
+MCP 서버 · 도구 · 스킬 · 언어 서버 · 언어 · 문법 팩은 서비스가 `host.*.register` 로 올리고, 별도 프로세스가 맞는 일(오래 걸리는 일 · 비밀 · 무거운 라이브러리)은 서비스가 올린 MCP 서버나 `host.process`(앱의 Node 로 뜬다)가 맡는다.
 익숙한 방식대로 짜면 설치가 거절되거나 패널에서 아무것도 안 된다.
 그래서 플러그인을 만들거나 고치기 전에 하려는 일에 맞는 가이드를 먼저 읽고 그대로 따른다.
 
@@ -18,7 +18,7 @@ lite-harness-desktop 앱에 까는 플러그인의 원본과 카탈로그.
 | 코드를 가진 플러그인(서비스) — 번들 · 소식 · `host.call` · 상태 · 가짜 host 시험 | `docs/guides/service-plugin.md` |
 | 값을 어디에 남기나 — 설정 · `storage` · `host.db` · 프로젝트 파일 · 앱 데이터 폴더 | `docs/guides/data-storage.md` |
 | AI 가 쓰는 도구(MCP 서버) — 설정 폼, settingsCheck, 스킬, 번들 | `docs/guides/mcp-plugin.md` |
-| 언어 서버(LSP) — lsp 선언, 런타임 동봉, 플랫폼 전용 | `docs/guides/lsp-plugin.md` |
+| 언어 서버(LSP) — `host.lsp.register`, 런타임 동봉, 플랫폼 전용 | `docs/guides/lsp-plugin.md` |
 | 화면 언어 팩 · 코드 문법 팩 | `docs/guides/locale-grammar.md` |
 | 플러그인마다 두는 README.md 형식 | `docs/README.md` "플러그인마다 README.md" |
 | 서버에 올리기 · 버전 · 되돌리기 · 내리기 | `docs/guides/publish.md` |

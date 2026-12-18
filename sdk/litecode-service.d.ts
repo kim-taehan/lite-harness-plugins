@@ -181,7 +181,17 @@ export interface ServiceComposerApi {
   /** 올린다 — 돌려준 함수로 걷는다. id 가 이 서비스 안에서 겹치거나 모양이 틀리거나 아이콘이 폴더 밖 · 링크 · 64KB 초과면 던진다 */
   register(button: ServiceComposerButton): () => void
   /** 준 것만 바꾼다 — active 는 눌림 · 켜짐 표시(예: 녹음 중). 없는 id 면 던진다 */
-  update(id: string, change: { title?: string; active?: boolean; icon?: string }): void
+  update(id: string, change: { title?: string; active?: boolean; icon?: string; live?: ServiceComposerLive | null }): void
+}
+
+/** 버튼이 하는 일의 중간 글 — 입력창 위에 실시간으로 보인다(초안에는 들어가지 않는다). 버튼이 켜진(active) 동안만 보이고, null 이거나 버튼을 끄면 지워진다. 옛 앱은 무시한다 */
+export interface ServiceComposerLive {
+  /** 확정된 글 — 본문 색. 2000자를 넘으면 끝만 남는다(tentative 도 같다) */
+  text: string
+  /** 아직 통째로 바뀔 수 있는 글 — 확정된 글 뒤에 빈칸 하나를 두고 흐리게 */
+  tentative?: string
+  /** 이 프로젝트 폴더의 대화에서만 보인다. 없으면 버튼이 보이는 모든 대화(프로젝트별 서비스도 다른 프로젝트에 보인다) */
+  directory?: string
 }
 
 /** host.composer.register 에 주는 버튼 */
