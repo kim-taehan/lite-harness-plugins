@@ -110,12 +110,12 @@ npm run release -- hello-panel --sign-key ~/keys/dev.key --key-id dev-release   
 
 ## 플랫폼 전용 플러그인
 
-런타임을 싣는 플러그인(예: sonarqube)은 플랫폼마다 zip 이 다릅니다. `--platform` 을 주고 플랫폼마다 따로 돌리면, 서버 카탈로그에 같은 id 가 플랫폼마다 한 줄씩 들어갑니다.
+런타임을 싣는 플러그인(예: java-lsp)은 플랫폼마다 zip 이 다릅니다. `--platform` 을 주고 플랫폼마다 따로 돌리면, 서버 카탈로그에 같은 id 가 플랫폼마다 한 줄씩 들어갑니다.
 
 터미널
 
 ```sh
-npm run release -- sonarqube --platform darwin-arm64     # darwin-arm64 · darwin-x64 · win32-x64
+npm run release -- java-lsp --platform darwin-arm64      # darwin-arm64 · darwin-x64 · win32-x64
 ```
 
 `platform` 이 없는 항목은 모든 PC 에, 있는 항목은 `<os>-<cpu>`(Node 의 `process.platform`-`process.arch`)가 같은 PC 에만 보입니다.

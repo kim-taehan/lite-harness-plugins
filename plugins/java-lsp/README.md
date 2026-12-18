@@ -37,7 +37,7 @@ node plugins/java-lsp/build.mjs --platform darwin-arm64        # → build/java-
 node plugins/java-lsp/build.mjs --platform darwin-arm64 --dir  # → build/java-lsp-darwin-arm64/ (개발 모드에서 연결)
 ```
 
-플랫폼 전용이라 `npm run release -- java-lsp --platform <p>` 로 올립니다(sonarqube 와 같음). 지금은 목록에서 내려 둔 상태(`categories.json` `unlisted`)라 release 하지 않습니다. 서비스를 담았으므로 설치할 때 "앱 안에서 직접 실행됩니다" 동의를 거칩니다.
+플랫폼 전용이라 `npm run release -- java-lsp --platform <p>` 로 올립니다. 지금은 목록에서 내려 둔 상태(`categories.json` `unlisted`)라 release 하지 않습니다. 서비스를 담았으므로 설치할 때 "앱 안에서 직접 실행됩니다" 동의를 거칩니다.
 
 ### 테스트
 
