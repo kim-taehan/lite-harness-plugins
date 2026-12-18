@@ -49,7 +49,7 @@ const LEVEL_NOTE = (what: string) => ({ type: 'object', description: what, prope
 const REPORT_SCHEMA = {
   type: 'object',
   properties: {
-    verdict: { type: 'string', enum: ['ok', 'hold'], description: "'ok' = rewrite improved and every compare set returned the same result. 'hold' = do not apply (results differ, or not an improvement); cause is then required." },
+    verdict: { type: 'string', enum: ['ok', 'hold', 'keep'], description: "'ok' = use the candidate: every compare set returned the same result and it is clearly faster (time or buffers down 20% or more) without paying with more buffers, disk, temp or PGA. 'keep' = keep the original SQL: the candidate is correct but not worth changing the code for — a normal, valid result; cause (why it stays) is required, and an index proposal for the original SQL may still be given. 'hold' = the candidate is wrong (results differ, or a condition combination got worse); cause is required." },
     target: { type: 'string', description: 'What was tuned, e.g. OrderMapper.selectRecentOrders.' },
     kind: { type: 'string', description: 'e.g. "MyBatis mapper", "JPA @Query", "SQL".' },
     project: { type: 'string' },
@@ -99,10 +99,10 @@ const REPORT_SCHEMA = {
       description: 'Dynamic SQL only: one item per condition combination you checked, with how the fix did on it. Any "worse" means verdict must be hold.',
       items: { type: 'object', properties: { label: { type: 'string', description: 'The combination, e.g. "all conditions" or "date only".' }, result: { type: 'string', enum: ['better', 'same', 'worse'] }, note: { type: 'string' } }, required: ['label', 'result'] },
     },
-    cause: { type: 'object', description: "Required when verdict is 'hold': what went wrong, from tool results. Say what you could not check.", properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'] },
+    cause: { type: 'object', description: "Required when verdict is 'hold' (what went wrong) or 'keep' (why the original SQL stays), from tool results. Say what you could not check.", properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'] },
     index: {
       type: 'object',
-      description: "Index proposal (verdict 'ok' only). Proposal only — nothing was created.",
+      description: "Index proposal (verdict 'ok', or 'keep' for an index on the original SQL). Proposal only — nothing was created.",
       properties: { ddl: { type: 'string' }, write_load: LEVEL_NOTE('Write volume from impact_check.'), other_queries: LEVEL_NOTE('Other recorded queries and overlapping indexes from impact_check.'), effect_verified: { type: 'boolean', description: 'true only if you measured the effect. An index that does not exist cannot be measured, so normally false.' }, effect_note: { type: 'string' } },
       required: ['ddl', 'write_load', 'other_queries', 'effect_verified'],
     },

@@ -45,7 +45,8 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 
 /* 거르기가 곧 개수이고, 판정 표시를 읽는 법이다 */
 .bar{display:flex;align-items:stretch;justify-content:space-between;gap:8px;padding:0 10px 0 16px;box-shadow:inset 0 -1px 0 var(--rule)}
-.tabs{display:flex;gap:16px}
+.tabs{display:flex;gap:16px;min-width:0}
+@media (max-width:420px){.tabs{gap:12px}.tabs .v{display:none}} /* 탭 넷 — 좁은 폭에서는 동그라미 표시를 빼 한 줄에 맞춘다 */
 .tabs button{position:relative;display:inline-flex;align-items:center;gap:5px;height:40px;padding:0;border:0;background:none;color:var(--ink-2);font-size:12.5px;white-space:nowrap;transition:color .15s}
 .tabs button:hover{color:var(--ink)}
 .tabs button::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform:scaleX(0);transition:transform .16s var(--ease)}
@@ -61,7 +62,7 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 .v svg.i{width:10px;height:10px;stroke-width:2.8}
 .v.ok{background:var(--pass-wash);color:var(--pass)}
 .v.hold{background:var(--warn-wash);color:var(--warn);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 30%,transparent)}
-.v.dim{box-shadow:inset 0 0 0 1px var(--rule-strong);color:var(--ink-2)}
+.v.dim,.v.keep{box-shadow:inset 0 0 0 1px var(--rule-strong);color:var(--ink-2)}
 
 /* 값의 변화 — 가운데 부호가 뜻을 말한다: → 바뀜, = 그대로 */
 .chg{white-space:nowrap}
@@ -104,6 +105,7 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 .todo{grid-column:2/-1;margin-top:2px;font-size:12px;line-height:18px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .todo b{font-weight:650;color:var(--warn);margin-right:6px}
 .todo b.ix{color:var(--ink);font-weight:500}
+.todo b.keep{color:var(--ink-2)}
 .row>svg.cv{grid-column:4;grid-row:1;margin-top:4px;width:14px;height:14px;color:var(--ink-3);transition:transform .16s var(--ease)}
 .open .cv{transform:rotate(180deg)}
 .open .todo{display:none}
@@ -117,6 +119,7 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 .about p{margin:0;max-width:62ch;overflow-wrap:anywhere;text-wrap:pretty}
 .about b{display:block;color:var(--ink);font-weight:650}
 .about .h b{color:var(--warn)}
+.about .h.keep b{color:var(--ink)}
 .mt{display:grid;grid-template-columns:auto auto auto auto minmax(0,auto);justify-content:start;align-content:start;column-gap:7px;row-gap:5px;margin:0;font-size:12.5px;line-height:20px;align-items:baseline}
 .mt>div{display:contents}
 .mt dt{color:var(--ink-2);padding-right:7px;white-space:nowrap}
@@ -285,6 +288,7 @@ textarea:focus{outline:0;box-shadow:0 0 0 1.5px var(--probe),0 0 0 4px var(--pro
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 12.5h5M9.5 16h5"/></symbol>
   <symbol id="i-retry" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4.5v4h-4"/></symbol>
+  <symbol id="i-keep" viewBox="0 0 24 24"><path d="M6.5 9.5h11M6.5 14.5h11"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
@@ -397,7 +401,7 @@ const state = {
   listError: undefined, // 첫 읽기가 실패했을 때 글(이전 목록이 없을 때만)
   readFailed: false, // 이전 목록이 있는데 이번 읽기가 실패 → "낡은 목록"
   slow: false, // 읽기가 300ms 넘게 걸리는 중
-  filter: 'all', // 'all' | 'ok' | 'hold'
+  filter: 'all', // 'all' | 'ok' | 'keep' | 'hold'
   open: new Set(), // 펼친 줄(폴더 이름)
   sort: 'recent', // 'recent' | 'hold'
   marks: {}, // { 폴더이름: '새로' | '바뀜' } — 직전 읽기와 비교, 6초 뒤 사라진다
@@ -591,7 +595,7 @@ const atOfFolder = (id) => new Date(+id.slice(0, 4), +id.slice(4, 6) - 1, +id.sl
 function parseMeta(text) {
   try {
     const meta = JSON.parse(text)
-    if (meta?.v !== 1 || (meta.verdict !== 'ok' && meta.verdict !== 'hold') || typeof meta.target !== 'string' || !(Date.parse(meta.at) > 0)) return undefined
+    if (meta?.v !== 1 || !['ok', 'hold', 'keep'].includes(meta.verdict) || typeof meta.target !== 'string' || !(Date.parse(meta.at) > 0)) return undefined
     return meta
   } catch {
     return undefined
@@ -723,7 +727,7 @@ function readMetrics(metrics) {
 }
 /** 이보다 작은 차이는 측정 오차 — 칭찬도 경고도 하지 않는다. 튜닝 스킬의 "100 buffers · 5 ms" 와 같다 */
 const NOISE = { ms: 5, buffers: 100 }
-/** [색, 글] — 남은 것이 있으면 100% 라고 쓰지 않고, 보류한 튜닝의 줄어든 수치는 초록으로 보이지 않는다 */
+/** [색, 글] — 남은 것이 있으면 100% 라고 쓰지 않고, 적용하지 않은 튜닝(보류 · 유지)의 줄어든 수치는 초록으로 보이지 않는다 */
 function rate(metric, key, hold) {
   const { before, after } = metric
   if (before === after) return ['flat', '변화 없음']
@@ -939,7 +943,7 @@ function reportPage() {
   )
 }
 
-const verdictMark = (verdict, measured = true) => el('span', { class: `v ${verdict === 'hold' ? 'hold' : verdict === 'ok' && measured ? 'ok' : 'dim'}`, 'aria-hidden': 'true' }, verdict && icon(verdict === 'hold' ? 'pause' : 'check'))
+const verdictMark = (verdict, measured = true) => el('span', { class: `v ${verdict === 'hold' || verdict === 'keep' ? verdict : verdict === 'ok' && measured ? 'ok' : 'dim'}`, 'aria-hidden': 'true' }, verdict && icon(verdict === 'hold' ? 'pause' : verdict === 'keep' ? 'keep' : 'check'))
 /** 원래 → 고친 값. 화면 읽기에는 부호 대신 말로 */
 const changeText = ({ before, after }, unit = '') => el('span', { class: 'chg' }, el('s', {}, num(before)), el('i', { 'aria-hidden': 'true' }, before === after ? '=' : '→'), el('span', { class: 'sr' }, before === after ? ' 그대로 ' : ' 에서 '), el('b', {}, num(after)), unit && el('small', {}, unit))
 
@@ -975,6 +979,8 @@ function rowValues(meta, metrics, result, hold) {
 function reportRow(row) {
   const { id, meta } = row
   const hold = meta?.verdict === 'hold'
+  const keep = meta?.verdict === 'keep'
+  const quiet = hold || keep // 적용하지 않은 튜닝 — 줄어든 수치를 개선으로 칠하지 않는다
   const metrics = readMetrics(meta?.metrics)
   const result = meta && sameness(meta.compare)
   const { group, name, memo } = meta ? splitTarget(meta.target) : { group: '', name: '이전 결과서', memo: '' }
@@ -982,7 +988,7 @@ function reportRow(row) {
   const open = state.open.has(id)
   const del = state.del?.id === id ? state.del : undefined
   const busy = del?.phase === 'busy'
-  const values = rowValues(meta, metrics, result, hold)
+  const values = rowValues(meta, metrics, result, quiet)
   const mark = state.marks[id]
   const cost = meta?.cost
   const evidence = (fk, text, cls) => (row.file ? el('button', { type: 'button', class: cls, 'data-fk': `${fk}:${id}`, disabled: busy, 'aria-label': `${label} 결과서 보기`, onclick: () => void openDetail(id) }, text) : el('span', { class: 'gone', title: `${reportFile(id)} 이 지워졌습니다` }, '결과서 파일 없음'))
@@ -992,7 +998,7 @@ function reportRow(row) {
     render()
   }
   const about = () => [
-    hold && meta.cause && el('p', { class: 'h' }, el('b', {}, meta.cause.title), meta.cause.text),
+    quiet && meta.cause && el('p', { class: keep ? 'h keep' : 'h' }, el('b', {}, meta.cause.title), meta.cause.text),
     result?.state === 'differs' && metrics && el('p', {}, '결과가 달라서, 빨라진 수치는 개선으로 보지 않습니다.'),
     meta?.index_proposed && el('p', {}, el('b', {}, '인덱스 제안 있음'), '쓰기 부하를 확인한 뒤 적용하세요. DDL 은 결과서에 있습니다.'),
     meta && !metrics && el('p', {}, el('b', {}, '실측 없음'), '시간과 블록을 기록하기 전에 만든 결과서입니다. 다시 튜닝하면 기록됩니다.'),
@@ -1004,7 +1010,7 @@ function reportRow(row) {
     el(
       'div',
       { class: metrics ? 'dt' : 'dt solo' },
-      metrics && metricLines(metrics, hold),
+      metrics && metricLines(metrics, quiet),
       el('div', { class: 'about' }, about()),
       del?.phase === 'error' && inlineError({ title: '삭제하지 못했습니다', text: del.text }),
       del && del.phase !== 'error' ? deleteBox(row, label, del) : el('div', { class: 'ft' }, evidence('rep2', '결과서 보기', 'btn tint'), el('button', { type: 'button', class: 'btn quiet', 'data-fk': `del:${id}`, disabled: state.del?.phase === 'busy', 'aria-label': `${label} 결과서 삭제`, onclick: () => askDelete(id) }, '삭제')),
@@ -1019,13 +1025,13 @@ function reportRow(row) {
       el(
         'div',
         { class: 'who' },
-        el('button', { type: 'button', class: 'tg', 'data-nav': '', 'data-fk': `row:${id}`, 'aria-expanded': String(open), title: label, onclick: toggle }, el('span', {}, el('span', { class: 'sr' }, hold ? '적용 보류 ' : meta ? '개선 성공 ' : '판정 없음 '), name, mark && el('span', { class: `new${state.markFade ? ' fade' : ''}` }, mark))),
+        el('button', { type: 'button', class: 'tg', 'data-nav': '', 'data-fk': `row:${id}`, 'aria-expanded': String(open), title: label, onclick: toggle }, el('span', {}, el('span', { class: 'sr' }, hold ? '적용 보류 ' : keep ? '원래 SQL 유지 ' : meta ? '개선 성공 ' : '판정 없음 '), name, mark && el('span', { class: `new${state.markFade ? ' fade' : ''}` }, mark))),
         el('div', { class: 'sub' }, group && el('span', { class: 'w' }, group), el('span', { class: 'd' }, group && '\u00a0· ', dayLabel(row.at), el('span', { class: 'clk' }, ` ${clock(row.at)}`)), memo && el('span', { class: 'memo' }, `\u00a0· ${memo}`), el('span', { class: 'nr' }, values.near)),
       ),
       values.cells,
       evidence('rep', '결과서', 'lk'),
       icon('down', 'cv'),
-      hold && meta.cause ? el('div', { class: 'todo' }, el('b', {}, '보류'), meta.cause.title) : meta?.index_proposed && el('div', { class: 'todo' }, el('b', { class: 'ix' }, '인덱스 제안 있음')),
+      quiet && meta.cause ? el('div', { class: 'todo' }, el('b', { class: keep ? 'keep' : '' }, keep ? '유지' : '보류'), meta.cause.title) : meta?.index_proposed && el('div', { class: 'todo' }, el('b', { class: 'ix' }, '인덱스 제안 있음')),
     ),
     open && detail(),
   )
@@ -1050,11 +1056,11 @@ function historyCard() {
     bar = el(
       'div',
       { class: 'bar' },
-      el('div', { class: 'tabs', role: 'group', 'aria-label': '보기' }, tab('all', '전체', rows.length), tab('ok', '성공', count('ok'), verdictMark('ok')), tab('hold', '보류', count('hold'), verdictMark('hold'))),
+      el('div', { class: 'tabs', role: 'group', 'aria-label': '보기' }, tab('all', '전체', rows.length), tab('ok', '성공', count('ok'), verdictMark('ok')), tab('keep', '유지', count('keep'), verdictMark('keep')), tab('hold', '보류', count('hold'), verdictMark('hold'))),
       el('select', { class: 'sort', 'data-fk': 'sort', 'aria-label': '정렬', onchange: (event) => ((state.sort = event.target.value), render()) }, [['recent', '최근 순'], ['hold', '보류 먼저']].map(([value, label]) => el('option', { value, selected: state.sort === value }, label))),
     )
     body = [
-      shown.length > 0 ? el('ul', { class: 'list', 'aria-label': '튜닝 이력' }, shown.map(reportRow)) : el('div', { class: 'empty' }, el('b', {}, state.filter === 'hold' ? '보류된 튜닝이 없습니다' : '개선에 성공한 튜닝이 없습니다'), el('p', {}, '[전체] 를 누르면 다른 결과를 볼 수 있습니다.')),
+      shown.length > 0 ? el('ul', { class: 'list', 'aria-label': '튜닝 이력' }, shown.map(reportRow)) : el('div', { class: 'empty' }, el('b', {}, { hold: '보류된 튜닝이 없습니다', keep: '원래 SQL 을 유지한 튜닝이 없습니다', ok: '개선에 성공한 튜닝이 없습니다' }[state.filter]), el('p', {}, '[전체] 를 누르면 다른 결과를 볼 수 있습니다.')),
       state.openError && el('div', { class: 'listnote' }, inlineError(state.openError)),
       list.total > rows.length && el('p', { class: 'listnote' }, `최근 ${rows.length}건만 보입니다 · 폴더에는 ${list.total}건이 있습니다.`),
       list.truncated && el('p', { class: 'listnote' }, '폴더 항목이 많아 일부만 읽었습니다 — 가장 최근 결과서가 빠졌을 수 있습니다.'),

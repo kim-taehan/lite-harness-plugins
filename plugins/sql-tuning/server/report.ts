@@ -13,7 +13,8 @@ const MAX_SHORT = 2000
 /** 결과서 폴더 — 표준 29번: 프로젝트 안 파일은 .litecode/plugins/<id>/ 아래에만(플러그인을 지우면 앱이 통째로 지운다) */
 export const REPORT_DIR = '.litecode/plugins/sql-tuning/reports'
 
-export type Verdict = 'ok' | 'hold'
+/** ok = 고친 SQL 을 쓴다 · hold = 고친 SQL 이 틀렸다(결과가 다름 · 나빠진 조합) · keep = 원래 SQL 을 그대로 둔다(바꿀 만큼 나아지지 않음) */
+export type Verdict = 'ok' | 'hold' | 'keep'
 export type Level = 'low' | 'medium' | 'high' | 'unknown'
 export type RuleStatus = 'applied' | 'already' | 'failed' | 'not_fixed'
 export interface PlanSide { op: string; detail?: string }
@@ -173,7 +174,7 @@ function planSide(c: Check, o: Record<string, unknown>, key: string, at: string)
 /** 도구 인자 → 결과서 입력. 빠진 · 틀린 칸은 한꺼번에 알려 준다 */
 export function parseReport(args: Record<string, unknown>): Parsed {
   const c = new Check()
-  const verdict = c.oneOf(args, 'verdict', '', ['ok', 'hold'], true)
+  const verdict = c.oneOf(args, 'verdict', '', ['ok', 'hold', 'keep'], true)
   const target = c.str(args, 'target', '', true, 300)
   const db = c.oneOf(args, 'db', '', ['oracle'], true)
   const original = c.str(args, 'original_sql', '', true, MAX_TEXT)
@@ -299,7 +300,13 @@ export function parseReport(args: Record<string, unknown>): Parsed {
 
   if (verdict === 'ok' && sets.some((set) => !same(set))) c.errors.push("verdict is 'ok' but a compare set returned different rows or checksum — use 'hold' and fill cause")
   if (verdict === 'ok' && combinations.some((item) => item.result === 'worse')) c.errors.push("verdict is 'ok' but a condition combination got worse — use 'hold', or change the fix and run it again")
-  if (verdict === 'hold' && !input.cause) c.errors.push("cause is required when verdict is 'hold' (what went wrong, from the tool results)")
+  if (verdict === 'ok' && sets.length > 0 && sets.every(same)) {
+    const { gain, costs } = judgeGain(compareMetrics(sets))
+    if (!gain) c.errors.push(`verdict is 'ok' but the candidate is not clearly faster (time or buffers must drop by ${GAIN.ratio * 100}% or more, beyond ${GAIN.ms} ms / ${GAIN.buffers} buffers) — use 'keep' and fill cause: keeping the original SQL is a valid answer`)
+    if (costs.length) c.errors.push(`verdict is 'ok' but the candidate pays for it with ${costs.join(', ')} — use 'keep' and fill cause, or find a fix without that cost`)
+  }
+  if (verdict === 'keep' && sets.some((set) => !same(set))) c.errors.push("verdict is 'keep' but a compare set returned different rows or checksum — use 'hold' (the candidate is wrong) and fill cause")
+  if ((verdict === 'hold' || verdict === 'keep') && !input.cause) c.errors.push(`cause is required when verdict is '${verdict}' (${verdict === 'hold' ? 'what went wrong' : 'why the original SQL stays'}, from the tool results)`)
   if (c.errors.length) return { ok: false, error: `report input is not valid:\n- ${c.errors.join('\n- ')}\nFill the fields from the tool results (compare, explain, impact_check); do not guess.` }
 
   if (verdict === 'hold' && input.index) {
@@ -683,6 +690,21 @@ export function compareMetrics(sets: CompareSet[]): Metrics {
     ...(buffers && { buffers }), ...(disk && { disk }), ...(pgaKb && { pgaKb }), ...(tempKb && { tempKb }),
   }
 }
+/** 고친 SQL 을 "성공"으로 받는 기준 — 시간이나 읽은 블록이 이만큼 줄고, 오차(5ms · 100블록)를 넘어야 한다. 스킬의 기준과 같다 */
+export const GAIN = { ratio: 0.2, ms: 5, buffers: 100 }
+/** 나아졌는가(gain)와, 그 대가로 크게 늘어난 것(costs — 블록 · 디스크 10% 넘게, Temp 가 새로 생기거나 10% 넘게, PGA 2배 넘게 · 1MB 이상) */
+export function judgeGain(metrics: Metrics): { gain: boolean; costs: string[] } {
+  const dropped = (metric: Metric | undefined, floor: number): boolean => !!metric && metric.before - metric.after >= floor && metric.before - metric.after >= metric.before * GAIN.ratio
+  const grew = (metric: Metric | undefined, floor: number): boolean => !!metric && metric.after - metric.before > floor && metric.after > metric.before * 1.1
+  const { buffers, disk, pgaKb, tempKb } = metrics
+  const costs = [
+    grew(buffers, GAIN.buffers) && `more buffers (${buffers!.before} -> ${buffers!.after})`,
+    grew(disk, GAIN.buffers) && `more disk reads (${disk!.before} -> ${disk!.after})`,
+    tempKb && tempKb.after > tempKb.before && (tempKb.before === 0 || tempKb.after > tempKb.before * 1.1) && `temp spill (${tempKb.before} -> ${tempKb.after} KB)`,
+    pgaKb && pgaKb.after > pgaKb.before * 2 && pgaKb.after - pgaKb.before >= 1024 && `more PGA (${pgaKb.before} -> ${pgaKb.after} KB)`,
+  ].filter((cost): cost is string => typeof cost === 'string')
+  return { gain: dropped(metrics.ms, GAIN.ms) || dropped(buffers, GAIN.buffers), costs }
+}
 /** KB → 사람이 읽는 크기 */
 const size = (kb: number): string => (kb === 0 ? '0' : kb >= 1024 ? `${fmt(Math.round((kb / 1024) * 10) / 10)}MB` : `${fmt(kb)}KB`)
 const pad = (value: number): string => String(value).padStart(2, '0')
@@ -704,6 +726,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const hide = context.hide ?? []
   const clean = (text: string): string => esc(scrub(text, hide))
   const ok = input.verdict === 'ok'
+  const keep = input.verdict === 'keep'
   const dbName = DB_LABEL[input.db]
   const differing = input.compare.filter((set) => !same(set))
   const metrics = compareMetrics(input.compare)
@@ -734,9 +757,13 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     : '<div><dt>비용 (예상)</dt><dd class="dim">-</dd><span class="sub">확인 못 함 — 실행계획 비용이 없습니다</span></div>'
   const line = ok
     ? `${blocks ? `<span class="was">읽은 블록 ${fmt(b0)}</span><span class="arrow">→</span><span class="now">${fmt(b1)}</span>` : `<span class="was">시간 ${fmt(t0)}</span><span class="arrow">→</span><span class="now">${fmt(t1)}ms</span>`}<span class="sep">·</span><span class="good">결과 동일 확인</span>`
-    : `<span class="stop">적용 보류</span><span class="sep">·</span><span class="mute">${differing.length ? '결과가 달라졌습니다' : clean(input.cause?.title ?? '')}</span>`
+    : keep
+      ? `<span>원래 SQL 유지</span><span class="sep">·</span><span class="mute">${clean(input.cause?.title ?? '')}</span>`
+      : `<span class="stop">적용 보류</span><span class="sep">·</span><span class="mute">${differing.length ? '결과가 달라졌습니다' : clean(input.cause?.title ?? '')}</span>`
   const next = ok
     ? '코드에는 아직 반영하지 않았습니다. 고친 SQL 을 코드에 옮긴 뒤 테스트로 확인하세요.'
+    : keep
+      ? '고친 SQL 을 실제로 돌려 봤지만 바꿀 만큼 나아지지 않아 원래 SQL 을 그대로 씁니다. 코드는 고치지 않아도 됩니다. 비용 · 시간은 참고로만 적었습니다. 이유는 아래 상자에 있습니다.'
     : differing.length
       ? '고친 SQL 을 그대로 쓰면 조회 결과가 달라집니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 코드에 반영하지 마세요.'
       : '이 고친 SQL 은 적용을 권하지 않습니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 이유는 아래 원인 상자에 있습니다.'
@@ -776,7 +803,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     ${extra('Temp 사용', metrics.tempKb, size)}</dl>`
     : ''
   const verdict = `<section class="verdict" aria-label="한 줄 결론">
-    <div class="state">${ok ? '<span class="chip ok">개선 성공</span>' : '<span class="chip bad">적용 보류</span>'}<span>${ok ? (input.index ? '인덱스는 만들지 않았고, 제안만 합니다' : '인덱스는 만들지 않았고, SQL 만 고쳤습니다') : '원래 SQL 은 그대로 둡니다'}</span></div>
+    <div class="state">${ok ? '<span class="chip ok">개선 성공</span>' : keep ? '<span class="chip off">원래 SQL 유지</span>' : '<span class="chip bad">적용 보류</span>'}<span>${ok ? (input.index ? '인덱스는 만들지 않았고, 제안만 합니다' : '인덱스는 만들지 않았고, SQL 만 고쳤습니다') : keep && input.index ? '원래 SQL 은 그대로 두고, 인덱스만 제안합니다' : '원래 SQL 은 그대로 둡니다'}</span></div>
     <p class="line">${line}</p>
     <p class="next">${next}</p>
     <dl class="readout">${cells}</dl>${cells2}
@@ -792,8 +819,8 @@ export function renderReport(input: ReportInput, context: RenderContext): string
       return `<tr class="${row.kind}">${left}<td class="g"></td>${right}</tr>`
     })
     .join('')
-  const diff = `<section class="sec long" aria-labelledby="s3"><div class="h"><h2 id="s3"><span class="no">03</span>고쳐 쓴 SQL</h2><span class="meta">${ok ? '' : '<span class="chip bad">적용 보류</span> '}${changed ? `바뀐 곳 ${changed}줄 (색 · +/− 표시)` : '바뀐 곳 없음'}</span></div>
-    <div class="cols"><span>원래 <span class="chip off">전</span></span><span>고친 SQL <span class="chip ${ok ? 'ok' : 'bad'}">후</span></span></div>
+  const diff = `<section class="sec long" aria-labelledby="s3"><div class="h"><h2 id="s3"><span class="no">03</span>고쳐 쓴 SQL</h2><span class="meta">${ok ? '' : keep ? '<span class="chip off">적용 안 함</span> ' : '<span class="chip bad">적용 보류</span> '}${changed ? `바뀐 곳 ${changed}줄 (색 · +/− 표시)` : '바뀐 곳 없음'}</span></div>
+    <div class="cols"><span>원래 <span class="chip off">전</span></span><span>고친 SQL <span class="chip ${ok ? 'ok' : keep ? 'off' : 'bad'}">후</span></span></div>
     <table class="diff" aria-label="원래 SQL 과 고친 SQL 비교"><colgroup><col style="width:30px"><col style="width:16px"><col><col style="width:10px"><col style="width:30px"><col style="width:16px"><col></colgroup><tbody>${diffBody}</tbody></table>
     ${input.diff_note ? `<p class="note">${inlineMarks(clean(input.diff_note))}</p>` : ''}</section>`
 
@@ -825,7 +852,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     })
     .join('')
   const partial = input.compare.some((set) => set.partial)
-  const cause = input.cause ? `<div class="cause" role="alert"><b>${clean(input.cause.title)}</b><p>${inlineMarks(clean(input.cause.text))}</p></div>` : ''
+  const cause = input.cause && keep ? `<div class="empty"><b>${clean(input.cause.title)}</b><p>${inlineMarks(clean(input.cause.text))}</p></div>` : input.cause ? `<div class="cause" role="alert"><b>${clean(input.cause.title)}</b><p>${inlineMarks(clean(input.cause.text))}</p></div>` : ''
   const comboLabel: Record<ComboResult, string> = { better: '<span class="chip ok">좋아짐</span>', same: '<span class="chip off">같음</span>', worse: '<span class="chip bad">나빠짐</span>' }
   const comboTable = input.combinations?.length
     ? `<table class="cmp"><thead><tr class="g"><th class="set" style="text-align:left">조건 조합</th><th>전후</th><th style="text-align:left">비고</th></tr></thead><tbody>${input.combinations.map((item) => `<tr class="${item.result === 'worse' ? 'differ' : ''}"><td class="set"><b>${clean(item.label)}</b></td><td class="v">${comboLabel[item.result]}</td><td>${item.note ? clean(item.note) : ''}</td></tr>`).join('')}</tbody></table>`
@@ -838,7 +865,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const indexSec = (): string => {
     const i = input.index
     if (!i) {
-      const why = ok ? 'SQL 을 고치는 것만으로 충분했습니다. 인덱스 변경은 제안하지 않습니다.' : 'SQL 의 결과가 아직 확정되지 않았습니다. 고친 SQL 이 정해진 뒤에 인덱스를 다시 살펴봅니다.'
+      const why = ok ? 'SQL 을 고치는 것만으로 충분했습니다. 인덱스 변경은 제안하지 않습니다.' : keep ? '원래 SQL 을 그대로 두며, 인덱스 변경도 제안하지 않습니다.' : 'SQL 의 결과가 아직 확정되지 않았습니다. 고친 SQL 이 정해진 뒤에 인덱스를 다시 살펴봅니다.'
       return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">06</span>인덱스 제안</h2><span class="meta">제안만 — 실행하지 않음</span></div>
     <div class="empty"><b>이번에는 제안이 없습니다</b><p>${why}</p></div></section>`
     }
@@ -879,7 +906,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     `결과 비교는 <b>바인드 값 ${input.compare.length}개</b>로 했습니다. ${ok ? '다른 값에서도 같다는 보장은 아닙니다.' : '같은 값만 골랐다면 차이를 놓쳤을 수 있습니다.'}`,
   ]
   const li = (text: string, html = false): string => `<li>${html ? text : clean(text)}</li>`
-  const unknown = [li('고친 SQL 을 코드에 옮긴 뒤의 동작(코드는 바꾸지 않았습니다)'), ...(input.index ? [li('인덱스를 만든 뒤의 실행계획과 쓰기 속도(제안만 했고 실행하지 않았습니다)')] : []), ...(input.unknown ?? []).map((text) => li(text))]
+  const unknown = [...(keep ? [] : [li('고친 SQL 을 코드에 옮긴 뒤의 동작(코드는 바꾸지 않았습니다)')]), ...(input.index ? [li('인덱스를 만든 뒤의 실행계획과 쓰기 속도(제안만 했고 실행하지 않았습니다)')] : []), ...(input.unknown ?? []).map((text) => li(text))]
   const limitSec = `<section class="sec" aria-labelledby="s9"><div class="h"><h2 id="s9"><span class="no">09</span>한계와 확인하지 못한 것</h2></div>
     <div class="two"><div><h3>한계</h3><ul>${limits.map((text) => li(text, true)).join('')}${(input.limits ?? []).map((text) => li(text)).join('')}${(input.estimates ?? []).map((text) => `<li><span class="chip warn">추정</span> ${clean(text)}</li>`).join('')}</ul></div>
     <div><h3>확인하지 못한 것</h3><ul>${unknown.join('')}</ul></div></div></section>`

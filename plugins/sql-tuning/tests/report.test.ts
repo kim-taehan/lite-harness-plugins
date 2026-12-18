@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildMeta, compareMetrics, pct, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, median, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
+import { buildMeta, compareMetrics, judgeGain, pct, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, median, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
 import type { ReportInput } from '../server/report.ts'
 import { createTools } from '../server/tools.ts'
 import type { Adapter } from '../server/types.ts'
@@ -233,7 +233,7 @@ describe('결과서 렌더러', () => {
   })
 
   it('입력 검사 — disk · pga_kb · temp_kb 를 읽는다(0 도 값이다)', () => {
-    const parsed = parseReport({ ...win, compare: [{ label: 'x', original: { rows: 1, checksum: 's', ms: 1, disk: 5, pga_kb: 10, temp_kb: 0 }, candidate: { rows: 1, checksum: 's', ms: 1 } }] })
+    const parsed = parseReport({ ...win, verdict: 'keep', cause: { title: '그대로', text: '차이 없음' }, compare: [{ label: 'x', original: { rows: 1, checksum: 's', ms: 1, disk: 5, pga_kb: 10, temp_kb: 0 }, candidate: { rows: 1, checksum: 's', ms: 1 } }] })
     expect(parsed.ok && parsed.input.compare[0]!.original).toEqual({ rows: 1, checksum: 's', ms: 1, disk: 5, pgaKb: 10, tempKb: 0 })
   })
 
@@ -322,6 +322,54 @@ describe('입력 검사', () => {
       expect(html).toContain('좋아짐')
       expect(html).toContain('&lt;b&gt;그대로&lt;/b&gt;')
     }
+  })
+
+  // 지난 실제 튜닝 두 건(2026-12-18 사용자 화면) — 둘 다 "성공" 이 아니었다
+  const side = (ms: number, buffers: number, pga_kb: number) => ({ rows: 12, checksum: 'c', ms, buffers, disk: 0, pga_kb, temp_kb: 0 })
+  const monthly = [{ label: 'a', original: side(111.9, 32331, 511), candidate: side(83.9, 33583, 4813) }]
+  const countOnly = [{ label: 'a', original: side(63.6, 30036, 2662), candidate: side(63, 29488, 0) }]
+  const clear = [{ label: 'a', original: side(1840, 152300, 43264), candidate: side(12, 410, 102) }]
+
+  it('성공 기준 — 시간이나 블록이 20% 넘게(오차 밖으로) 줄고, 블록 · 디스크 · Temp · PGA 를 대가로 치르지 않아야 한다', () => {
+    const metrics = (sets: { original: ReturnType<typeof side>; candidate: ReturnType<typeof side> }[]) => compareMetrics(sets.map((set) => ({ label: 'a', original: { ...set.original, pgaKb: set.original.pga_kb, tempKb: 0 }, candidate: { ...set.candidate, pgaKb: set.candidate.pga_kb, tempKb: 0 } })))
+    expect(judgeGain(metrics(monthly))).toEqual({ gain: true, costs: ['more PGA (511 -> 4813 KB)'] })
+    expect(judgeGain(metrics(countOnly))).toEqual({ gain: false, costs: [] })
+    expect(judgeGain(metrics(clear))).toEqual({ gain: true, costs: [] })
+    expect(judgeGain({ ms: { before: 20, after: 14 } }).gain).toBe(true) // 30% · 6ms
+    expect(judgeGain({ ms: { before: 10, after: 6 } }).gain).toBe(false) // 40% 지만 4ms — 오차
+    expect(judgeGain({ ms: { before: 100, after: 50 }, tempKb: { before: 0, after: 1024 } }).costs).toEqual(['temp spill (0 -> 1024 KB)'])
+    expect(judgeGain({ ms: { before: 100, after: 50 }, buffers: { before: 1000, after: 1200 } }).costs).toEqual(['more buffers (1000 -> 1200)'])
+    expect(judgeGain({ ms: { before: 100, after: 50 }, pgaKb: { before: 100, after: 900 } }).costs).toEqual([]) // 9배지만 1MB 안 — 작다
+  })
+
+  it("성공 기준에 못 미치면 ok 를 거절하고 keep 을 권한다 — 지난 두 건", () => {
+    const base = { ...win, index: undefined }
+    expect(parseReport({ ...base, compare: countOnly })).toMatchObject({ ok: false, error: expect.stringContaining('not clearly faster') })
+    expect(parseReport({ ...base, compare: monthly })).toMatchObject({ ok: false, error: expect.stringContaining('more PGA (511 -> 4813 KB)') })
+    expect(parseReport({ ...base, compare: monthly })).toMatchObject({ ok: false, error: expect.stringContaining("use 'keep'") })
+    expect(parseReport({ ...base, compare: clear }).ok).toBe(true)
+  })
+
+  it('keep — 이유(cause)가 있어야 하고, 결과가 다르면 hold 로, 원래 SQL 의 인덱스 제안은 남긴다', () => {
+    const keep = { ...win, verdict: 'keep', compare: countOnly, cause: { title: '바꿀 만큼 빨라지지 않음', text: '시간 −0.9% · 블록 −1.8% — 오차 범위' } }
+    expect(parseReport({ ...keep, cause: undefined })).toMatchObject({ ok: false, error: expect.stringContaining("cause is required when verdict is 'keep'") })
+    expect(parseReport({ ...keep, compare: hold.compare })).toMatchObject({ ok: false, error: expect.stringContaining("use 'hold'") })
+    const parsed = parseReport(keep)
+    expect(parsed.ok && parsed.input.index).toEqual(win.index)
+    expect(parsed.ok && parsed.input.cause?.title).toBe('바꿀 만큼 빨라지지 않음')
+  })
+
+  it('keep 결과서 — "원래 SQL 유지" 로 보이고 빨간 경고 상자 · 적용 보류가 없다', () => {
+    const html = render({ ...win, verdict: 'keep', index: undefined, cause: { title: '바꿀 만큼 빨라지지 않음', text: '오차 범위' } })
+    expect(html).toContain('<span class="chip off">원래 SQL 유지</span>')
+    expect(html).toContain('코드는 고치지 않아도 됩니다')
+    expect(html).toContain('<div class="empty"><b>바꿀 만큼 빨라지지 않음</b>')
+    expect(html).not.toContain('적용 보류')
+    expect(html).not.toContain('개선 성공')
+    expect(html).not.toContain('고친 SQL 을 코드에 옮긴 뒤의 동작')
+    expect(html).toContain('원래 SQL 을 그대로 두며, 인덱스 변경도 제안하지 않습니다')
+    expect(render({ ...win, verdict: 'keep', cause: { title: 't', text: 'x' } })).toContain('원래 SQL 은 그대로 두고, 인덱스만 제안합니다')
+    expect(buildMeta({ ...win, verdict: 'keep', cause: { title: 't', text: 'x' } }, 'id', new Date(), [])).toMatchObject({ verdict: 'keep', cause: { title: 't' } })
   })
 
   it('hold 에 인덱스 제안이 오면 빼고 알린다', () => {
