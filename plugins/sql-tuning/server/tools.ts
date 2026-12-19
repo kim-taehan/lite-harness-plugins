@@ -40,7 +40,7 @@ const BINDS_ARG = { description: 'Bind values — an array for positional (:1, :
 
 const RUN_SIDE = {
   type: 'object',
-  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' } },
+  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' }, buffers: { type: 'number', description: 'Buffers from compare, when printed.' } },
   required: ['rows', 'checksum', 'ms'],
 }
 const PLAN_SIDE = { type: 'object', properties: { op: { type: 'string', description: 'Plan operation as printed, e.g. TABLE ACCESS FULL ORDERS.' }, detail: { type: 'string', description: 'Rows and cost as printed, e.g. "1,800,000 rows, cost 3,940".' } }, required: ['op'] }
@@ -60,7 +60,7 @@ const REPORT_SCHEMA = {
     candidate_sql: { type: 'string', description: 'The rewritten (or hinted) SQL. Use bind variables, not literals with personal data — SQL text is shown as is.' },
     overview: {
       type: 'object',
-      description: 'Shown first in the report. Your own account of this tuning for a reader who was not in the conversation — the same content as your answer: a short summary, then sections such as Cause (with the plan excerpt as code), ① SQL rewrite (works / not enough / not applicable and why), ② Hint, ③ Index, ④ Other. Numbers must match the tool results below; label estimates.',
+      description: 'Section 01 of the report: your own account of this tuning for a reader who was not in the conversation. Put the method-by-method story in attempts; sections are shown only when attempts is empty (older form). Numbers must match the tool results below; label estimates.',
       properties: {
         summary: { type: 'string', description: '2-4 sentences: what was asked, why it was slow, what you changed, the result.' },
         sections: {
@@ -79,6 +79,13 @@ const REPORT_SCHEMA = {
       },
       required: ['summary'],
     },
+    attempts: {
+      type: 'object',
+      description: 'Section 03 of the report: one item per tuning method, in your answer order — rewrite (SQL rewrite), hint, index, split (split or merge SQL), normalize (table structure). status: applied | hold | proposal | not_applicable | not_tried. text: what you did and why, from your answer (paragraphs separated by a blank line, `backticks` for code). The report shows the SQL diff and plan under rewrite and the index proposal under index on its own.',
+      properties: Object.fromEntries(['rewrite', 'hint', 'index', 'split', 'normalize'].map((key) => [key, { type: 'object', properties: { status: { type: 'string', enum: ['applied', 'hold', 'proposal', 'not_applicable', 'not_tried'] }, text: { type: 'string' } }, required: ['status', 'text'] }])),
+    },
+    table_rows: { type: 'array', description: 'Row counts of the tables the SQL reads, from table_info. Shown in section 02 (current state).', items: { type: 'object', properties: { table: { type: 'string' }, rows: { type: 'number' } }, required: ['table', 'rows'] } },
+    next: { type: 'object', description: 'Section 05: what to do next. when = when to look again, what = the action, who = who must approve (e.g. DBA).', properties: { when: { type: 'string' }, what: { type: 'string' }, who: { type: 'string' } }, required: ['what'] },
     diff_note: { type: 'string', description: 'One or two sentences: what changed and why it is the same condition.' },
     cost: { type: 'object', description: 'Estimated plan cost from explain (reference only).', properties: { before: { type: 'number' }, after: { type: 'number' } }, required: ['before', 'after'] },
     plan: { type: 'array', description: 'Key plan lines before/after from explain.', items: { type: 'object', properties: { what: { type: 'string', description: 'e.g. "how orders is read"' }, before: PLAN_SIDE, after: PLAN_SIDE, changed: { type: 'boolean', description: 'Default: true when before and after differ.' } }, required: ['what', 'before', 'after'] } },

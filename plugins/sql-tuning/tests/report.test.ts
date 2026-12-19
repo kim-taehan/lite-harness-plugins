@@ -244,9 +244,40 @@ describe('입력 검사', () => {
     const { structure_check: _drop, ...without } = win
     expect(parseReport(without)).toMatchObject({ ok: false, error: expect.stringContaining('structure_check is required') })
     expect(parseReport({ ...win, structure_check: { result: 'maybe', text: 'x' } })).toMatchObject({ ok: false, error: expect.stringContaining('structure_check.result') })
-    expect(render(win)).toContain('분리 · 구조 검토')
-    expect(render(win)).toContain('해당 없음')
-    expect(render(hold)).toContain('제안 있음')
+    expect(render(win)).toContain('쿼리 분리<span class="st off">해당 없음</span>')
+    expect(render(win)).toContain('같은 테이블 반복')
+    expect(render(hold)).toContain('쿼리 분리<span class="st prop">제안만</span>')
+  })
+
+  it('01~06 절이 차례로 나오고, 02 는 원래 SQL · 블록 · 테이블 행 수, 03 은 방법마다 상태, 05 는 다음 할 일을 그린다', () => {
+    const parsed = parseReport({
+      ...win,
+      overview: { summary: '요약' },
+      table_rows: [{ table: 'ORDERS', rows: 1800000 }],
+      compare: win.compare.map((set) => ({ ...set, original: { ...set.original, buffers: 9000 }, candidate: { ...set.candidate, buffers: 120 } })),
+      attempts: { hint: { status: 'not_applicable', text: '<b>x</b> 힌트 없이 충분' }, normalize: { status: 'proposal', text: '`status` 를 코드 테이블로' } },
+      next: { when: '데이터가 늘면', what: '인덱스 다시 검토', who: 'DBA 승인' },
+    })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    const html = render(parsed.input)
+    const order = ['01</span>개요', '02</span>현재 상황', '03</span>개선 시도', '04</span>검증 결과', '05</span>결론과 다음 할 일', '06</span>한계와 확인하지 못한 것'].map((text) => html.indexOf(text))
+    expect(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]!))).toBe(true)
+    expect(html).toContain('1,800,000행<small>ORDERS</small>')
+    expect(html).toContain('<dd>9,000</dd>')
+    expect(html).toContain('쿼리 수정<span class="st ok">적용</span>')
+    expect(html).toContain('힌트<span class="st off">해당 없음</span>')
+    expect(html).toContain('&lt;b&gt;x&lt;/b&gt;')
+    expect(html).toContain('데이터 정규화<span class="st prop">제안만</span>')
+    expect(html).toContain('<code>status</code>')
+    expect(html).toContain('인덱스 다시 검토')
+    expect(html).toContain('DBA 승인')
+  })
+
+  it('attempts · table_rows · next 의 틀린 모양은 칸 이름까지 짚는다', () => {
+    const bad = parseReport({ ...win, attempts: { hint: { status: 'maybe', text: 'x' } }, table_rows: [{ table: 'T' }], next: {} })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) for (const name of ['attempts.hint.status', 'table_rows[0].rows', 'next.what']) expect(bad.error).toContain(name)
   })
 
   it('조건 조합 표가 결과서에 들어간다', () => {
