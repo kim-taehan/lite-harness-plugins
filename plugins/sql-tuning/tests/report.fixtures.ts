@@ -3,7 +3,13 @@ import type { ReportInput } from '../server/report.ts'
 
 export const win: ReportInput = {
   verdict: 'ok',
-  structure_check: { result: 'none', text: '같은 테이블 반복 · 반복 컬럼 · 큰 집계 없음 — 해당 없음' },
+  conclusion: '날짜 열의 `TRUNC` 를 범위 조건으로 바꿔 인덱스를 타게 했고, 결과는 그대로입니다.',
+  tried: [
+    { step: 'rewrite', result: 'improved', note: '`TRUNC(ordered_at)` 를 범위로 바꿔 1,842ms 가 96ms 가 됐습니다.' },
+    { step: 'index', result: 'proposed', note: '`status, ordered_at` 복합 인덱스 — 쓰기 부하 확인 뒤 적용하세요.' },
+    { step: 'structure', result: 'not_applicable', note: '같은 테이블 반복 · 큰 집계가 없습니다.' },
+  ],
+  next: ['고친 SQL 을 매퍼에 옮긴 뒤 테스트로 확인하세요.'],
   target: 'OrderMapper.selectRecentOrders',
   kind: 'MyBatis 매퍼',
   project: 'shop-api',
@@ -39,7 +45,11 @@ export const win: ReportInput = {
 }
 
 export const hold: ReportInput = {
-  structure_check: { result: 'found', text: '주문 목록을 키 조회와 상세 조회 두 단계로 나누는 안 (제안만)' },
+  conclusion: '고친 SQL 이 결과를 바꿔서 적용하지 않습니다.',
+  tried: [
+    { step: 'rewrite', result: 'no_effect', note: '`LEFT JOIN` 을 `JOIN` 으로 바꾸면 쿠폰 없는 주문이 빠집니다.' },
+    { step: 'structure', result: 'proposed', note: '키 조회와 상세 조회 두 단계로 나누는 안(제안만).' },
+  ],
   verdict: 'hold',
   target: 'OrderRepository.findCouponOrders',
   kind: 'JPA @Query',
@@ -53,7 +63,7 @@ export const hold: ReportInput = {
     { label: '결제 완료', binds: { status: 'PAID' }, original: { rows: 6310, checksum: '31d8a07e', ms: 1402 }, candidate: { rows: 6310, checksum: '31d8a07e', ms: 380 } },
     { label: '결제 대기', binds: { status: 'PENDING' }, original: { rows: 1204, checksum: 'a9f1b6d3', ms: 1842 }, candidate: { rows: 1198, checksum: '5d02c8e7', ms: 412 } },
   ],
-  cause: { title: '2번에서 원래에만 있는 6행이 고친 SQL 에서 빠졌습니다', text: 'LEFT JOIN 을 JOIN 으로 바꾸면 쿠폰이 없는 주문이 사라집니다. 어느 6행인지는 확인하지 못했습니다.' },
+  causes: ['바인드 2 에서 원래에만 있는 6행이 고친 SQL 에서 빠졌습니다.', '어느 6행인지는 확인하지 못했습니다.'],
   rules: [{ id: 'SQL-09', text: '필요 없는 OUTER JOIN 은 INNER JOIN 으로 바꾼다', status: 'failed' }],
   standard: { file: '.litecode/sql-standard.md' },
 }

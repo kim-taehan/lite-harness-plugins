@@ -9,7 +9,7 @@ import { createFakeHost } from '../../../sdk/litecode-service-testing.mjs'
 const here = path.resolve(import.meta.dirname, '..')
 const manifest = JSON.parse(readFileSync(path.join(here, 'plugin.json'), 'utf8')) as {
   permissions: string[]
-  settings: { key: string; type: string }[]
+  settings: { key: string; type: string; required?: boolean }[]
   service: { main: string; api: number }
   settingsCheck?: string
   mcp?: unknown
@@ -31,8 +31,8 @@ describe('manifest ↔ 서비스', () => {
     expect(manifest.mcp).toBeUndefined()
     expect(manifest.skills).toBeUndefined()
     expect(manifest.permissions).toContain('service')
-    expect(manifest.permissions).not.toContain('secrets') // 비밀 칸 저장 · ${secret:} 해석에는 권한이 필요 없고, secrets.* 호출은 쓰지 않는다
-    expect([...manifest.permissions].sort()).toEqual(['project', 'projectWrite', 'service'])
+    // secrets — 설정 페이지(settings.html)가 secret 칸을 그리려면 필요하다(desktop withSettingsPage). secrets.* 호출은 쓰지 않는다
+    expect([...manifest.permissions].sort()).toEqual(['project', 'projectWrite', 'secrets', 'service'])
     expect(manifest.service).toMatchObject({ main: 'service.mjs', api: 1 })
   })
 
@@ -59,7 +59,28 @@ describe('manifest ↔ 서비스', () => {
       expect(match[1] === 'secret', `${value}: 비밀 칸은 secret 자리표시로만`).toBe(secrets.has(match[2]!))
     }
     expect(server!.env?.['SQL_TUNING_PASSWORD']).toBe('${secret:password}')
-    expect(JSON.stringify(server)).not.toMatch(/storage:password/)
+    expect(JSON.stringify(server)).not.toMatch(/storage:(conn\d+_)?password/)
+  })
+
+  it('설정 칸은 연결 1 + 연결 2~4 이고, 칸마다 서버 env 자리표시가 하나씩 있다', () => {
+    const { fake } = start()
+    const [server] = fake.mcpServers()
+    const used = new Set(Object.values(server!.env ?? {}).map((value) => /^\$\{(?:storage|secret):(\w+)\}$/.exec(value)?.[1]).filter(Boolean))
+    const keys = manifest.settings.map((s) => s.key)
+    expect(keys).toHaveLength(28)
+    for (const key of keys) expect(used.has(key), `${key} 가 서버 env 에 없습니다`).toBe(true)
+    for (const n of [2, 3, 4]) expect(server!.env?.[`SQL_TUNING_CONN${n}_PASSWORD`]).toBe(`\${secret:conn${n}_password}`)
+    // 연결 2~4 는 필수가 아니다 — 연결 1 만 필수 칸이 있다
+    expect(manifest.settings.filter((s) => s.required).map((s) => s.key)).toEqual(['host', 'service', 'user'])
+  })
+
+  it('설정 페이지는 플러그인 폴더에 있고 바깥 스크립트 · 서비스 호출 없이 앱 통로(settings.*)만 쓴다', () => {
+    const page = readFileSync(path.join(here, 'settings.html'), 'utf8')
+    expect(page).not.toMatch(/<script[^>]+src=|<link[^>]+href=["']https?:/)
+    expect(page).not.toMatch(/service\.call|secrets\./)
+    for (const method of ['settings.change', 'settings.check', 'settings.resize', 'settings.init']) expect(page).toContain(method)
+    // 칸 키는 manifest 와 같은 규칙(연결 1 은 옛 키, 2~ 는 conn<N>_)
+    expect(page).toContain('conn${i + 1}_${field}')
   })
 })
 
@@ -97,6 +118,20 @@ describe('service', () => {
 
   it('패널이 부르는 메서드를 낸다', () => {
     expect(start().fake.names().sort()).toEqual([...Object.keys(RELAY), 'bundledFile', 'deleteReport'].sort())
+  })
+
+  it('패널(index.html)이 부르는 이름과 서비스가 내는 이름이 같다 — 패널이 안 쓰는 중계를 남기지 않는다', () => {
+    const panel = readFileSync(path.join(here, 'index.html'), 'utf8')
+    const relay = /const RELAY = \{([\s\S]*?)\n\}/.exec(panel)?.[1] ?? ''
+    const names = [...relay.matchAll(/:\s*'([A-Za-z]+)'/g)].map((match) => match[1])
+    expect(names.sort()).toEqual(start().fake.names().sort())
+  })
+
+  it('패널은 제목 줄 단추 둘([설정] · [표준])만 두고 연결 상태를 읽지 않는다', () => {
+    const panel = readFileSync(path.join(here, 'index.html'), 'utf8')
+    expect(panel).toContain("button('설정'")
+    expect(panel).toContain("button('표준'")
+    expect(panel).not.toMatch(/settings\.(summary|check)/)
   })
 
   it('스킬 폴더를 서비스가 올린다 — 이름이 SKILL.md frontmatter 와 같고 SKILL.md · references 가 있다', () => {

@@ -79,9 +79,16 @@ export function bindsFor(sql: string, binds: unknown[] | Record<string, unknown>
   return Object.fromEntries(Object.entries(binds).filter(([name]) => names.has(name.toLowerCase())).map(([name, value]) => [name, structuredClone(value)]))
 }
 
+/** 실행 기록(V$ 뷰)만 읽는 도구 — 사용자 SQL 을 실행하지 않는다 */
+const CATALOG_TOOLS = new Set(['top_queries', 'captured_sql', 'impact_check'])
+
 /** DB 오류 글에 덧붙일 안내 — 문법 · 이름 오류는 도구가 아니라 보낸 SQL 의 오타(식별자 중간의 공백 · 빠진 글자)인 경우가 흔하다.
- *  AI 가 "도구가 이 문법을 못 읽는다" 고 잘못 결론 내리지 않게 원인을 먼저 보라고 알려 준다. 해당 없으면 빈 글 */
-export function sqlErrorHint(message: string): string {
+ *  AI 가 "도구가 이 문법을 못 읽는다" 고 잘못 결론 내리지 않게 원인을 먼저 보라고 알려 준다. 해당 없으면 빈 글.
+ *  실행 기록(V$SQLAREA · V$SQL_BIND_CAPTURE)을 읽는 도구는 SQL 을 받지 않으니, 이름 · 권한 오류는 오타가 아니라 계정에 SELECT_CATALOG_ROLE 이 없는 것이다 */
+export function sqlErrorHint(message: string, tool?: string): string {
+  if (tool && CATALOG_TOOLS.has(tool) && /ORA-00942|ORA-01031/i.test(message)) {
+    return `Hint: ${tool} reads the database's execution records (V$ views), and the connected account is not allowed to read them (it lacks SELECT_CATALOG_ROLE). This is not a mistake in any SQL or name — do not retry or change anything. Continue the tuning with the tools that work (explain, table_info, compare), and tell the user that this account cannot read execution records, so this check was skipped.`
+  }
   if (/ORA-00907|ORA-00933|ORA-00923|ORA-00936|ORA-00905/i.test(message)) {
     return 'Hint: this is a SQL syntax error. The tool passes the SQL to the database as written, so first compare the SQL you sent with your source character by character — a space inside an identifier (AD BK_ID instead of ADBK_ID), a missing comma or parenthesis, a typo in a keyword. Do not conclude that the tool cannot parse a construct; confirm column names with table_info and send the corrected SQL again.'
   }

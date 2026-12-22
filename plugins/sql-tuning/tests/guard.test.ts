@@ -72,6 +72,21 @@ describe('sqlErrorHint', () => {
     }
   })
 
+  it('실행 기록을 읽는 도구의 이름 · 권한 오류는 오타가 아니라 권한(SELECT_CATALOG_ROLE)이라고 알려 준다', () => {
+    for (const tool of ['top_queries', 'captured_sql', 'impact_check']) {
+      for (const message of ['ORA-00942: table or view does not exist', 'ORA-01031: insufficient privileges']) {
+        const hint = sqlErrorHint(message, tool)
+        expect(hint).toContain('SELECT_CATALOG_ROLE')
+        expect(hint).not.toContain('spelling')
+      }
+    }
+  })
+
+  it('SQL 을 받는 도구의 ORA-00942 는 그대로 이름 확인 안내다', () => {
+    expect(sqlErrorHint('ORA-00942: table or view does not exist', 'explain')).toContain('table_info')
+    expect(sqlErrorHint('ORA-01031: insufficient privileges', 'query')).toBe('')
+  })
+
   it('그 밖의 오류에는 아무것도 덧붙이지 않는다', () => {
     expect(sqlErrorHint('ORA-01017: invalid username/password; logon denied')).toBe('')
     expect(sqlErrorHint('')).toBe('')

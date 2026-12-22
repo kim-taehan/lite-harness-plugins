@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL 튜닝 연결</title>
+<!--
+  SQL 튜닝 설정 페이지 (0.16.0, desktop #2835 — plugin.json 옆 settings.html). 앱의 설치 2단계 · [고치기] 대화상자 안에 iframe 으로 뜬다.
+  연결 최대 4개를 목록(왼쪽) · 상세(오른쪽)로 보인다. 칸은 plugin.json settings 그대로: 연결 1 = name · host · port · service · user · password · schema,
+  연결 N(2~4) = conn<N>_* . 값의 검사 · 저장 · 비밀번호 암호화는 앱이 하고, 이 페이지는 값을 보여 주고 바뀔 때마다 전체를 보낸다.
+  통로(앱과만): settings.init 받기 · settings.change / settings.check / settings.resize 보내기. 바깥 요청 · 서비스 호출 없음.
+  [연결 확인] 결과 글은 서버 server_status 의 `<이름>: 연결됨 — …` · `<이름>: 실패 — …` 줄 — 연결 이름으로 나눠 목록 줄에 보인다.
+-->
+<style>
+:root{--paper:#eef0f4;--sheet:#ffffff;--well:#f5f6f9;--rule:rgba(20,28,46,.10);--rule-strong:rgba(20,28,46,.18);--ink:#141a29;--ink-2:#566077;--ink-3:#8a93a6;--probe:#2d4fd6;--probe-wash:#eef1fd;--pass:#167a3f;--pass-wash:#e4f5ea;--bad:#c0332b;--bad-wash:#fdecea;--ease:cubic-bezier(.23,1,.32,1);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+:root[data-theme=dark]{--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme]){--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;color-scheme:dark}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-font-smoothing:antialiased}
+body{margin:0;background:transparent;color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;font-variant-numeric:tabular-nums;word-break:keep-all}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
+svg.i{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+.cols{display:grid;grid-template-columns:216px minmax(0,1fr);grid-template-areas:"list detail";gap:20px;align-items:start;padding:2px}
+.side{grid-area:list;display:grid;gap:8px;padding:6px;border-radius:12px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule)}
+.detail{grid-area:detail;display:grid;gap:12px;min-width:0}
+
+.list{display:grid;gap:2px;margin:0;padding:0;list-style:none}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 8px;width:100%;min-height:48px;padding:7px 10px;border:0;border-radius:8px;background:none;text-align:left;transition:background-color .15s,transform .12s var(--ease)}
+.row:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.row:active{transform:scale(.985)}
+.row[aria-current=true]{background:var(--sheet);box-shadow:0 0 0 1.5px var(--probe)}
+.row .nm{font-size:13.5px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
+.row .nm.none{color:var(--ink-3);font-weight:600}
+.row .sub{grid-column:1/2;font:12px var(--mono);color:var(--ink-2);overflow-wrap:anywhere;line-height:1.4}
+.row .sub.empty{font-family:inherit;color:var(--ink-3)}
+.row .sub .addr{color:var(--ink-3)}
+.st{grid-row:1/3;grid-column:2;display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:650;white-space:nowrap}
+.st.ok{color:var(--pass)}
+.st.bad{color:var(--bad)}
+.st.run{color:var(--ink-3);font-weight:500}
+.add{display:flex;align-items:center;gap:6px;width:100%;height:36px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--probe);font-size:12.5px;font-weight:600;text-align:left;transition:background-color .15s}
+.add:hover{background:var(--probe-wash)}
+.add:disabled{color:var(--ink-3);cursor:not-allowed;background:none}
+.why{margin:-6px 10px 2px;font-size:11.5px;color:var(--ink-3);text-wrap:pretty}
+.check{display:grid;gap:4px;padding:8px 4px 2px;border-top:1px solid var(--rule)}
+.check .btn{width:100%}
+.check p{margin:0;padding:0 6px;font-size:11.5px;color:var(--ink-3);text-wrap:pretty}
+.check p.bad{color:var(--bad)}
+
+.dh{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:22px}
+.dh b{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3)}
+.fail{padding:8px 12px;border-radius:8px;background:var(--bad-wash);font-size:12.5px;color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}
+.fail b{color:var(--bad);font-weight:650}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 12px}
+.grid.addr{grid-template-columns:minmax(0,1fr) 88px}
+.f{display:grid;gap:4px;min-width:0}
+.f.full{grid-column:1/-1}
+.f label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink-2)}
+.f label i{font-style:normal;font-weight:500;color:var(--ink-3)}
+.f input{width:100%;height:34px;padding:0 10px;border:0;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);font-size:13px;transition:box-shadow .15s}
+.f input.mono{font-family:var(--mono);font-size:12.5px}
+.f input::placeholder{color:var(--ink-3);opacity:.8}
+.f input:hover{box-shadow:inset 0 0 0 1px var(--rule-strong)}
+.f input:focus{outline:0;box-shadow:inset 0 0 0 1.5px var(--probe),0 0 0 3px var(--probe-wash)}
+.saved{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 7px;border-radius:99px;background:var(--pass-wash);color:var(--pass);font-size:11px;font-weight:700}
+.hint{margin:-4px 0 0;font-size:12px;color:var(--ink-3);text-wrap:pretty}
+.sep{height:1px;background:var(--rule);margin:2px 0}
+.dfoot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding-top:12px;border-top:1px solid var(--rule)}
+.dfoot span{font-size:12px;color:var(--ink-3);text-wrap:pretty}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border:0;border-radius:8px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:12.5px;font-weight:600;white-space:nowrap;transition:transform .12s var(--ease),background-color .15s}
+.btn:hover{background:var(--well)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn.danger{color:var(--bad);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 45%,var(--rule))}
+.btn.danger:hover{background:var(--bad-wash)}
+.spin{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--rule-strong);border-top-color:var(--probe);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 대화상자가 좁을 때 — 목록이 위로 가는 한 단 */
+@media (max-width:540px){
+  .cols{grid-template-columns:minmax(0,1fr);grid-template-areas:"list" "detail"}
+  .grid{grid-template-columns:minmax(0,1fr)}
+  .grid.addr{grid-template-columns:minmax(0,1fr) 80px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+<div class="cols">
+  <div class="side">
+    <ul class="list" id="list" aria-label="연결"></ul>
+    <button type="button" class="add" id="add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>연결 추가</button>
+    <p class="why" id="why" hidden></p>
+    <div class="check" id="check"></div>
+  </div>
+  <div class="detail" id="detail"></div>
+</div>
+<script>
+'use strict'
+const MAX = 4
+const FIELDS = ['name', 'host', 'port', 'service', 'user', 'password', 'schema']
+/** 설정 키 — 연결 1 은 옛 키 그대로, 2~ 는 conn<N>_ (plugin.json settings 와 같다) */
+const keyOf = (i, field) => (i === 0 ? field : `conn${i + 1}_${field}`)
+const blank = () => ({ name: '', host: '', port: '', service: '', user: '', password: '', schema: '', open: false, savedPw: false, st: null })
+
+const S = { slots: Array.from({ length: MAX }, blank), sel: 0, canCheck: false, checking: false, note: '', noteBad: false }
+S.slots[0].open = true
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m])
+const ico = (id) => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`
+const nameOf = (i) => S.slots[i].name.trim() || `연결 ${i + 1}`
+const addrOf = (c) => (c.host ? `${c.host}${c.port && c.port !== '1521' ? ':' + c.port : ''}/${c.service}` : '')
+const firstFilled = () => !!(S.slots[0].user.trim() || S.slots[0].host.trim())
+
+// ── 앱 통로 ──────────────────────────────────────────────────────────────
+let seq = 0
+const pending = new Map()
+function call(method, params) {
+  const id = `p${++seq}`
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject })
+    parent.postMessage({ litecode: 1, id, method, params }, '*')
+  })
+}
+window.addEventListener('message', (event) => {
+  if (event.source !== parent) return
+  const data = event.data
+  if (!data || data.litecode !== 1) return
+  if (data.event === 'settings.init') return init(data.data ?? {})
+  const waiter = pending.get(data.id)
+  if (!waiter) return
+  pending.delete(data.id)
+  data.ok ? waiter.resolve(data.result) : waiter.reject(new Error(data.error || 'failed'))
+})
+
+/** 칸 값 전체 — 비밀번호는 이 창에서 친 것만(비우면 앱이 저장된 값을 그대로 둔다) */
+function values() {
+  const out = {}
+  S.slots.forEach((c, i) => {
+    for (const field of FIELDS) out[keyOf(i, field)] = c.open ? String(c[field] ?? '') : ''
+  })
+  return out
+}
+const sendChange = () => void call('settings.change', { values: values() }).catch(() => undefined)
+
+function init(data) {
+  const v = data.values ?? {}
+  const saved = new Set(data.saved ?? [])
+  if (data.theme === 'dark' || data.theme === 'light') document.documentElement.dataset.theme = data.theme
+  S.canCheck = !!data.canCheck
+  S.slots = S.slots.map((_, i) => {
+    const c = blank()
+    for (const field of FIELDS) c[field] = String(v[keyOf(i, field)] ?? '')
+    // 지운 연결에 남은 비밀번호(앱은 빈 비밀번호를 "그대로" 로 본다)는 저장됨으로 보이지 않는다 — 아이디가 있는 연결만
+    c.savedPw = saved.has(keyOf(i, 'password')) && !!c.user.trim()
+    c.open = i === 0 || FIELDS.some((field) => field !== 'password' && c[field].trim())
+    return c
+  })
+  if (!S.slots[S.sel]?.open) S.sel = 0
+  S.note = ''
+  render()
+}
+
+// ── 그리기 ───────────────────────────────────────────────────────────────
+function statusView(c) {
+  if (c.st === 'run') return '<span class="st run"><span class="spin"></span>확인 중</span>'
+  if (c.st?.ok) return `<span class="st ok">${ico('check')}연결됨</span>`
+  if (c.st) return `<span class="st bad">${ico('x')}실패</span>`
+  return '<span></span>'
+}
+
+function renderList() {
+  const first = S.slots[0]
+  document.getElementById('list').innerHTML = S.slots
+    .map((c, i) => {
+      if (!c.open) return ''
+      const own = i > 0 && c.host.trim() && addrOf(c) !== addrOf(first)
+      const user = c.user.trim()
+      return `<li><button type="button" class="row" data-sel="${i}" aria-current="${S.sel === i}">
+        <span class="nm${c.name.trim() ? '' : ' none'}">${esc(nameOf(i))}</span>${statusView(c)}
+        <span class="sub${user ? '' : ' empty'}">${esc(user || '아직 비어 있음')}${own ? ` <span class="addr">· ${esc(addrOf(c))}</span>` : ''}</span></button></li>`
+    })
+    .join('')
+  const open = S.slots.filter((c) => c.open).length
+  const add = document.getElementById('add')
+  const why = document.getElementById('why')
+  const reason = open >= MAX ? `연결은 ${MAX}개까지입니다.` : !firstFilled() ? '연결 1 을 먼저 채우면 추가할 수 있습니다.' : ''
+  add.disabled = !!reason
+  why.hidden = !reason
+  why.textContent = reason
+  reason ? add.setAttribute('aria-describedby', 'why') : add.removeAttribute('aria-describedby')
+  renderCheck()
+}
+
+function renderCheck() {
+  const box = document.getElementById('check')
+  if (!S.canCheck) {
+    box.innerHTML = '<p>설치를 마친 뒤 연결을 확인할 수 있습니다.</p>'
+    return
+  }
+  const done = S.slots.filter((c) => c.open && c.st && c.st !== 'run')
+  const ok = done.filter((c) => c.st.ok).length
+  const summary = S.checking ? '확인하는 중…' : S.note || (done.length ? `${done.length}개 중 ${ok}개 연결됨` : '채운 연결을 모두 확인합니다.')
+  box.innerHTML = `<button type="button" class="btn" id="check-btn" ${S.checking ? 'disabled' : ''}>연결 확인</button><p role="status" class="${S.noteBad ? 'bad' : ''}">${esc(summary)}</p>`
+}
+
+function field(key, label, opt = {}) {
+  const c = S.slots[S.sel]
+  return `<div class="f${opt.full ? ' full' : ''}"><label for="f-${key}">${label}</label>
+    <input id="f-${key}" data-k="${key}" class="${opt.mono ? 'mono' : ''}" value="${esc(key === 'password' ? c.password : c[key])}" ${opt.type ? `type="${opt.type}"` : ''} placeholder="${esc(opt.ph ?? '')}" ${opt.num ? 'inputmode="numeric"' : ''} autocomplete="off" spellcheck="false"></div>`
+}
+
+function renderDetail() {
+  const i = S.sel
+  const c = S.slots[i]
+  const first = S.slots[0]
+  const inherit = i > 0
+  const fail = c.st && c.st !== 'run' && !c.st.ok ? `<div class="fail" role="alert"><b>연결 실패</b> — ${esc(c.st.text)}</div>` : ''
+  document.getElementById('detail').innerHTML = `<div class="dh"><b>연결 ${i + 1}</b></div>${fail}
+    ${field('name', '이름 <i>· AI 가 이 이름으로 연결을 고릅니다</i>', { full: true, ph: i === 0 ? '예: 계정계' : '예: 정보계' })}
+    <div class="grid addr">
+      ${field('host', '호스트', { mono: true, ph: inherit ? first.host : 'db.example.local' })}
+      ${field('port', '포트', { mono: true, num: true, ph: inherit ? first.port || '1521' : '1521' })}
+      ${field('service', '서비스 이름', { mono: true, full: true, ph: inherit ? first.service : 'ORCLPDB' })}
+    </div>
+    ${inherit ? `<p class="hint">주소 칸을 비우면 연결 1(${esc(nameOf(0))})의 주소를 씁니다.</p>` : ''}
+    <div class="sep"></div>
+    <div class="grid">
+      ${field('user', '아이디', { mono: true })}
+      ${field('schema', '스키마 <i>· 비우면 아이디와 같음</i>', { mono: true })}
+      ${field('password', `비밀번호${c.savedPw ? ` <span class="saved">${ico('check')}저장됨</span>` : ''}`, { full: true, type: 'password', ph: c.savedPw ? '바꿀 때만 입력' : '' })}
+    </div>
+    ${i > 0 ? '<div class="dfoot"><button type="button" class="btn danger" data-act="del">이 연결 삭제</button><span>지운 것은 아래 [취소] 를 누르면 돌아옵니다.</span></div>' : ''}`
+}
+
+function render() {
+  renderList()
+  renderDetail()
+}
+
+// ── 동작 ─────────────────────────────────────────────────────────────────
+function select(i, focus) {
+  S.sel = i
+  render()
+  document.querySelector(focus)?.focus()
+}
+
+document.addEventListener('click', (event) => {
+  const row = event.target.closest('[data-sel]')
+  if (row) return select(Number(row.dataset.sel), `[data-sel="${row.dataset.sel}"]`)
+  if (event.target.closest('#add')) {
+    const next = S.slots.findIndex((c) => !c.open)
+    if (next < 0 || !firstFilled()) return
+    S.slots[next] = { ...blank(), open: true }
+    sendChange()
+    return select(next, '[data-k="name"]')
+  }
+  if (event.target.closest('[data-act="del"]')) {
+    // 칸을 비운다 — 뒤 연결을 앞으로 당기지 않는다(저장된 비밀번호를 옮길 수 없다). 다음 추가는 첫 빈 칸을 쓴다
+    S.slots[S.sel] = blank()
+    sendChange()
+    const prev = S.slots.findLastIndex((c, i) => c.open && i < S.sel)
+    return select(Math.max(prev, 0), `[data-sel="${Math.max(prev, 0)}"]`)
+  }
+  if (event.target.closest('#check-btn')) void check()
+})
+
+document.addEventListener('input', (event) => {
+  const key = event.target.dataset?.k
+  if (!key) return
+  const c = S.slots[S.sel]
+  c[key] = event.target.value
+  if (key !== 'name' && key !== 'schema') {
+    c.st = null
+    document.querySelector('#detail .fail')?.remove()
+  }
+  S.note = ''
+  S.noteBad = false
+  sendChange()
+  renderList() // 상세는 다시 그리지 않는다 — 입력 중인 칸의 커서를 지키려고
+})
+
+/** server_status 글 → 연결마다 { ok, text }. 이름으로 시작하지 않는 줄(이름 겹침 등)은 note 로 */
+function applyCheck(result) {
+  const lines = String(result?.text ?? '').split('\n').filter(Boolean)
+  const used = new Set()
+  S.slots.forEach((c, i) => {
+    if (!c.open) return
+    const prefix = `${nameOf(i)}: `
+    const at = lines.findIndex((line, n) => !used.has(n) && line.startsWith(prefix))
+    if (at < 0) return (c.st = null)
+    used.add(at)
+    const rest = lines[at].slice(prefix.length)
+    c.st = { ok: rest.startsWith('연결됨'), text: rest.replace(/^(연결됨|실패)\s*—\s*/, '') }
+  })
+  const other = lines.filter((_, n) => !used.has(n))
+  S.note = other.join(' · ')
+  S.noteBad = other.length > 0
+}
+
+async function check() {
+  S.checking = true
+  S.note = ''
+  S.noteBad = false
+  S.slots.forEach((c, i) => c.open && (i === 0 || c.user.trim()) && (c.st = 'run'))
+  render()
+  try {
+    applyCheck(await call('settings.check', { values: values() }))
+  } catch (error) {
+    S.slots.forEach((c) => c.st === 'run' && (c.st = null))
+    S.note = error.message === 'check-unavailable' ? '설치를 마친 뒤 연결을 확인할 수 있습니다.' : `확인하지 못했습니다 — ${error.message}`
+    S.noteBad = true
+  }
+  S.checking = false
+  render()
+  document.getElementById('check-btn')?.focus()
+}
+
+// 대화상자 높이를 내용에 맞춘다
+const resize = () => void call('settings.resize', { height: Math.ceil(document.documentElement.scrollHeight) }).catch(() => undefined)
+new ResizeObserver(resize).observe(document.body)
+
+render()
+</script>
+</body>
+</html>

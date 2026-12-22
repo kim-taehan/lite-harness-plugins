@@ -2,7 +2,7 @@
 // 실제 데이터 행은 query 만 돌려준다(승인은 엔진 권한 규칙이 매번 묻는다 — README)
 
 import { bindsFor, checkReadOnly } from './guard.ts'
-import { buildMeta, gitignoreHint, hiddenValues, parseReport, removeReport, renderReport, writeReport } from './report.ts'
+import { buildMeta, gitignoreHint, hiddenValues, LINE_MAX, parseReport, removeReport, renderReport, writeReport } from './report.ts'
 import type { Adapter, Binds, CapturedSql, ImpactInfo, Plan, PlanStep, RunStats, TableInfo, TopBy, TopQuery } from './types.ts'
 
 export interface ToolResult {
@@ -28,8 +28,17 @@ export interface ToolOptions {
   serial?: boolean
   /** compare 가 한 번 실행에서 읽을 최대 행 수 */
   compareRows?: number
-  /** report 도구 — 결과서를 쓸 프로젝트 폴더(기본 작업 폴더) · 접속 주소(결과서에서 비밀번호 · 호스트 · 계정을 지우는 데) · 시계(시험용) */
-  report?: { cwd?: string; databaseUrl?: string; now?: () => Date }
+  /** report 도구 — 결과서를 쓸 프로젝트 폴더(기본 작업 폴더) · 접속 주소들(결과서에서 비밀번호 · 호스트 · 계정을 지우는 데) · 시계(시험용) */
+  report?: { cwd?: string; databaseUrl?: string; databaseUrls?: readonly string[]; now?: () => Date }
+}
+
+/** 이름 붙은 연결들 (연결 여러 개) — 연결마다 어댑터 · 한 줄 세우기 · 쉬면 닫기가 따로다 */
+export interface Connections {
+  /** AI 가 고르는 이름 — 둘 이상이면 도구의 connection 인자가 필수 */
+  names: readonly string[]
+  adapter(name: string): Promise<Adapter>
+  /** 쉬면 끊기 — 그 연결만 닫는다 */
+  close?(name: string): Promise<void>
 }
 
 /** compare 한 번에 넣을 수 있는 바인드 묶음 수 */
@@ -46,10 +55,12 @@ const RUN_SIDE = {
 const PLAN_SIDE = { type: 'object', properties: { op: { type: 'string', description: 'Plan operation as printed, e.g. TABLE ACCESS FULL ORDERS.' }, detail: { type: 'string', description: 'Rows and cost as printed, e.g. "1,800,000 rows, cost 3,940".' } }, required: ['op'] }
 const LEVEL_NOTE = (what: string) => ({ type: 'object', description: what, properties: { level: { type: 'string', enum: ['low', 'medium', 'high', 'unknown'] }, note: { type: 'string', description: 'Numbers from impact_check only.' } }, required: ['level', 'note'] })
 
+const LINE = (what: string) => ({ type: 'string', maxLength: LINE_MAX, description: `${what} One plain sentence, at most ${LINE_MAX} characters, no line break, no markdown.` })
+
 const REPORT_SCHEMA = {
   type: 'object',
   properties: {
-    verdict: { type: 'string', enum: ['ok', 'hold'], description: "'ok' = rewrite improved and every compare set returned the same result. 'hold' = do not apply (results differ, or not an improvement); cause is then required." },
+    verdict: { type: 'string', enum: ['ok', 'hold'], description: "'ok' = rewrite improved and every compare set returned the same result. 'hold' = do not apply (results differ, or not an improvement); causes are then required." },
     target: { type: 'string', description: 'What was tuned, e.g. OrderMapper.selectRecentOrders.' },
     kind: { type: 'string', description: 'e.g. "MyBatis mapper", "JPA @Query", "SQL".' },
     project: { type: 'string' },
@@ -58,27 +69,24 @@ const REPORT_SCHEMA = {
     source: { type: 'object', description: 'Where the SQL came from, project-relative.', properties: { file: { type: 'string' }, line: { type: 'number' } }, required: ['file'] },
     original_sql: { type: 'string', description: 'The original SQL, exactly as tuned. The report shows it; the server builds the line diff.' },
     candidate_sql: { type: 'string', description: 'The rewritten (or hinted) SQL. Use bind variables, not literals with personal data — SQL text is shown as is.' },
-    overview: {
-      type: 'object',
-      description: 'Shown first in the report. Your own account of this tuning for a reader who was not in the conversation — the same content as your answer: a short summary, then sections such as Cause (with the plan excerpt as code), ① SQL rewrite (works / not enough / not applicable and why), ② Hint, ③ Index, ④ Other. Numbers must match the tool results below; label estimates.',
-      properties: {
-        summary: { type: 'string', description: '2-4 sentences: what was asked, why it was slow, what you changed, the result.' },
-        sections: {
-          type: 'array',
-          maxItems: 10,
-          items: {
-            type: 'object',
-            properties: {
-              title: { type: 'string', description: 'For example "원인", "① SQL 리라이트 — 등가성 확인됨", "③ 인덱스 (제안)".' },
-              text: { type: 'string', description: 'Paragraphs separated by a blank line; `backticks` mark code inside text.' },
-              code: { type: 'string', description: 'Optional code block, for example the plan lines that show the cause.' },
-            },
-            required: ['title', 'text'],
-          },
+    conclusion: LINE('Shown first, beside the verdict: the result in one sentence, e.g. "SQL 문제가 아니라 데이터 분포 문제라, SQL 을 고쳐서는 빨라지지 않습니다."'),
+    causes: { type: 'array', maxItems: 3, items: LINE('One cause per line.'), description: "Why it was slow (or why the candidate is held), one thing per line, at most 3. Required when verdict is 'hold' — then include what went wrong and what you could not check." },
+    tried: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 4,
+      description: 'One line per method you looked at: ① rewrite ② hint ③ index ④ structure (split, merge, normalizing — the split and structure check of your answer; always include it). Each step at most once.',
+      items: {
+        type: 'object',
+        properties: {
+          step: { type: 'string', enum: ['rewrite', 'hint', 'index', 'structure'] },
+          result: { type: 'string', enum: ['not_applicable', 'no_effect', 'exists', 'proposed', 'improved', 'check'], description: 'not_applicable = does not fit this query; no_effect = tried, no gain; exists = already in place; proposed = proposal only (index, structure); improved = measured gain; check = needs a check you could not do.' },
+          note: LINE('Why, with the one number that shows it.'),
         },
+        required: ['step', 'result', 'note'],
       },
-      required: ['summary'],
     },
+    next: { type: 'array', maxItems: 3, items: LINE('One action per line.'), description: 'What the user should do next, at most 3 lines. Omit when there is nothing to do.' },
     diff_note: { type: 'string', description: 'One or two sentences: what changed and why it is the same condition.' },
     cost: { type: 'object', description: 'Estimated plan cost from explain (reference only).', properties: { before: { type: 'number' }, after: { type: 'number' } }, required: ['before', 'after'] },
     plan: { type: 'array', description: 'Key plan lines before/after from explain.', items: { type: 'object', properties: { what: { type: 'string', description: 'e.g. "how orders is read"' }, before: PLAN_SIDE, after: PLAN_SIDE, changed: { type: 'boolean', description: 'Default: true when before and after differ.' } }, required: ['what', 'before', 'after'] } },
@@ -88,18 +96,11 @@ const REPORT_SCHEMA = {
       description: 'One item per compare bind set (at most 20 — with several condition combinations keep the sets you ran per combination small), copied from the compare result. No data rows. String bind values are shown only by length in the report; do not put personal data in label.',
       items: { type: 'object', properties: { label: { type: 'string', description: 'Short description of the set, e.g. "last 7 days, paid".' }, binds: { description: 'The bind values you passed to compare (array or object).', anyOf: [{ type: 'array' }, { type: 'object' }] }, original: RUN_SIDE, candidate: RUN_SIDE, partial: { type: 'boolean', description: 'True when compare stopped at the row cap.' } }, required: ['label', 'original', 'candidate'] },
     },
-    structure_check: {
-      type: 'object',
-      description: 'Always fill. The split and structure check from your answer: result "found" with the split, merge or structure (normalizing, denormalizing, partitioning) proposal, or "none" with the one-line reason. Proposal only — nothing was changed.',
-      properties: { result: { type: 'string', enum: ['found', 'none'] }, text: { type: 'string' } },
-      required: ['result', 'text'],
-    },
     combinations: {
       type: 'array',
       description: 'Dynamic SQL only: one item per condition combination you checked, with how the fix did on it. Any "worse" means verdict must be hold.',
       items: { type: 'object', properties: { label: { type: 'string', description: 'The combination, e.g. "all conditions" or "date only".' }, result: { type: 'string', enum: ['better', 'same', 'worse'] }, note: { type: 'string' } }, required: ['label', 'result'] },
     },
-    cause: { type: 'object', description: "Required when verdict is 'hold': what went wrong, from tool results. Say what you could not check.", properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'] },
     index: {
       type: 'object',
       description: "Index proposal (verdict 'ok' only). Proposal only — nothing was created.",
@@ -112,7 +113,7 @@ const REPORT_SCHEMA = {
     unknown: { type: 'array', items: { type: 'string' }, description: 'What you could not check.' },
     estimates: { type: 'array', items: { type: 'string' }, description: 'Anything you estimated instead of measuring, with the reason. Shown with an "estimate" label.' },
   },
-  required: ['verdict', 'target', 'db', 'original_sql', 'candidate_sql', 'compare', 'structure_check'],
+  required: ['verdict', 'target', 'db', 'original_sql', 'candidate_sql', 'conclusion', 'tried', 'compare'],
 }
 
 function fail(text: string): ToolResult {
@@ -302,111 +303,146 @@ function bindsOf(args: Record<string, unknown>): Binds | undefined | 'invalid' {
   return binds as Binds
 }
 
-export function createTools(adapter: () => Promise<Adapter>, options: ToolOptions): Tool[] {
-  // 접속은 하나라 도구 호출을 한 줄로 세운다 — 모델이 도구를 동시에 부르면 한 트랜잭션에 문장이 섞인다(ORA-01453)
-  let line: Promise<unknown> = Promise.resolve()
+/** 이름 없는 연결 하나(어댑터 함수만 준 때) — 도구에 connection 인자가 없다 */
+const SINGLE = ''
+
+export function createTools(source: (() => Promise<Adapter>) | Connections, options: ToolOptions): Tool[] {
+  const connections: Connections =
+    typeof source === 'function' ? { names: [], adapter: () => source(), ...(options.onIdle && { close: () => options.onIdle!() }) } : source
+  const names = connections.names
+  // 연결마다: 접속이 하나면 도구 호출을 한 줄로 세운다 — 모델이 도구를 동시에 부르면 한 트랜잭션에 문장이 섞인다(ORA-01453)
   // 쉬면 끊기 — 한 번 쓴 서버가 연결을 하루 종일 쥐지 않게. 마지막 호출이 끝난 뒤부터 센다
-  let idle: ReturnType<typeof setTimeout> | undefined
-  const armIdle = (): void => {
-    clearTimeout(idle)
-    if (!options.idleMs || !options.onIdle) return
-    idle = setTimeout(() => {
-      line = line.then(() => options.onIdle?.()).catch(() => undefined)
+  const lanes = new Map<string, { line: Promise<unknown>; idle?: ReturnType<typeof setTimeout> }>()
+  const laneOf = (name: string) => {
+    let lane = lanes.get(name)
+    if (!lane) lanes.set(name, (lane = { line: Promise.resolve() }))
+    return lane
+  }
+  const armIdle = (name: string): void => {
+    const lane = laneOf(name)
+    clearTimeout(lane.idle)
+    if (!options.idleMs || !connections.close) return
+    lane.idle = setTimeout(() => {
+      lane.line = lane.line.then(() => connections.close?.(name)).catch(() => undefined)
     }, options.idleMs)
-    idle.unref?.()
+    lane.idle.unref?.()
   }
   // runs — work 안에서 쿼리를 몇 번 실행하나. 타임아웃은 실행 한 번마다라 그만큼 늘린다(compare 의 데우기 · 반복)
-  const timed = <T>(work: (db: Adapter) => Promise<T>, runs = 1): Promise<T> => {
-    clearTimeout(idle)
+  const timed = <T>(name: string, work: (db: Adapter) => Promise<T>, runs = 1): Promise<T> => {
+    const lane = laneOf(name)
+    clearTimeout(lane.idle)
     // 풀이 있으면 연결 하나를 빌려 그 안에서 (한 호출의 문장들은 한 연결 · 한 트랜잭션)
-    const exec = (): Promise<T> => withTimeout(adapter().then((db) => (db.run ? db.run(() => work(db)) : work(db))), options.timeoutMs * runs)
-    const run = options.serial === false ? exec() : line.then(exec)
-    if (options.serial !== false) line = run.catch(() => undefined)
-    void run.finally(armIdle).catch(() => undefined)
+    const exec = (): Promise<T> => withTimeout(connections.adapter(name).then((db) => (db.run ? db.run(() => work(db)) : work(db))), options.timeoutMs * runs)
+    const run = options.serial === false ? exec() : lane.line.then(exec)
+    if (options.serial !== false) lane.line = run.catch(() => undefined)
+    void run.finally(() => armIdle(name)).catch(() => undefined)
     return run
   }
+
+  // connection 인자 — 연결이 둘 이상이면 필수(엉뚱한 DB 로 가지 않게), 하나면 생략해도 그 연결
+  const connectionArg = names.length > 0 ? { connection: { type: 'string', enum: [...names], description: `Which database connection to use: ${names.join(', ')}. Pick it from the mapper or what the user said; ask when unsure.` } } : {}
+  const withConnection = <S extends { properties: Record<string, unknown>; required?: string[] }>(schema: S) => ({
+    ...schema,
+    properties: { ...schema.properties, ...connectionArg },
+    ...((schema.required || names.length > 1) && { required: [...(schema.required ?? []), ...(names.length > 1 ? ['connection'] : [])] }),
+  })
+  /** 인자에서 연결 이름 — 못 고르면 오류 글 */
+  const pick = (args: Record<string, unknown>): { name: string } | { error: string } => {
+    if (names.length === 0) return { name: SINGLE }
+    const given = args['connection']
+    if (given === undefined || given === null || given === '') return names.length === 1 ? { name: names[0]! } : { error: `Choose a connection: ${names.join(', ')}.` }
+    if (typeof given !== 'string' || !names.includes(given)) return { error: `Unknown connection "${String(given)}". Choose one of: ${names.join(', ')}.` }
+    return { name: given }
+  }
+  /** DB 를 쓰는 도구 — 연결을 고른 뒤 몸을 부른다 */
+  const onConnection =
+    (body: (args: Record<string, unknown>, name: string) => Promise<ToolResult>) =>
+    async (args: Record<string, unknown>): Promise<ToolResult> => {
+      const picked = pick(args)
+      return 'error' in picked ? fail(picked.error) : body(args, picked.name)
+    }
 
   return [
     {
       name: 'explain',
       description:
         'Show the estimated execution plan of a SELECT without running it: each step with operation, object, cost, estimated rows and access/filter predicates. The step with the largest own cost is marked. Use this first when tuning a query.',
-      inputSchema: { type: 'object', properties: { sql: SQL_ARG }, required: ['sql'] },
-      async run(args) {
+      inputSchema: withConnection({ type: 'object', properties: { sql: SQL_ARG }, required: ['sql'] }),
+      run: onConnection(async (args, name) => {
         const checked = checkReadOnly(args['sql'])
         if (!checked.ok) return fail(checked.reason)
-        return { text: formatPlan(await timed((db) => db.explain(checked.sql)), 'Estimated plan (not executed):') }
-      },
+        return { text: formatPlan(await timed(name, (db) => db.explain(checked.sql)), 'Estimated plan (not executed):') }
+      }),
     },
     {
       name: 'table_info',
       description:
         'Describe a table for tuning: row count, blocks, last statistics time, columns with distinct/null counts, indexes (columns, unique, status, clustering factor) and constraints. For a view, returns its definition and base tables. Returns no table data.',
-      inputSchema: { type: 'object', properties: { table: { type: 'string' }, schema: { type: 'string', description: 'Owner/schema. Defaults to the connected user.' } }, required: ['table'] },
-      async run(args) {
+      inputSchema: withConnection({ type: 'object', properties: { table: { type: 'string' }, schema: { type: 'string', description: 'Owner/schema. Defaults to the connected user.' } }, required: ['table'] }),
+      run: onConnection(async (args, name) => {
         const table = args['table']
         const schema = args['schema']
         if (typeof table !== 'string' || !table.trim()) return fail('table is required.')
         if (schema !== undefined && typeof schema !== 'string') return fail('schema must be a string.')
-        const info = await timed((db) => db.tableInfo(table.trim(), schema?.trim() || undefined))
+        const info = await timed(name, (db) => db.tableInfo(table.trim(), schema?.trim() || undefined))
         return info ? { text: formatTable(info) } : fail(`Table not found or not visible: ${schema ? `${schema}.` : ''}${table}`)
-      },
+      }),
     },
     {
       name: 'top_queries',
       description: 'List the slowest or most frequent queries recorded by the database (V$SQLAREA).',
-      inputSchema: { type: 'object', properties: { by: { type: 'string', enum: ['elapsed', 'cpu', 'executions'], default: 'elapsed' }, limit: { type: 'number', default: 10 } } },
-      async run(args) {
+      inputSchema: withConnection({ type: 'object', properties: { by: { type: 'string', enum: ['elapsed', 'cpu', 'executions'], default: 'elapsed' }, limit: { type: 'number', default: 10 } } }),
+      run: onConnection(async (args, name) => {
         const by = (args['by'] ?? 'elapsed') as TopBy
         if (!['elapsed', 'cpu', 'executions'].includes(by)) return fail('by must be elapsed, cpu or executions.')
         const limit = Math.min(Math.max(Math.trunc(Number(args['limit'] ?? 10)) || 10, 1), 50)
-        return { text: formatTop(await timed((db) => db.topQueries(by, limit)), by) }
-      },
+        return { text: formatTop(await timed(name, (db) => db.topQueries(by, limit)), by) }
+      }),
     },
     {
       name: 'runtime_plan',
       description:
         'RUN the SELECT for real and show the actual plan with real row counts and timings. Rows are read and discarded, not returned. Use only after explain, when estimates are not enough — the user approves each call.',
-      inputSchema: { type: 'object', properties: { sql: SQL_ARG, binds: BINDS_ARG }, required: ['sql'] },
-      async run(args) {
+      inputSchema: withConnection({ type: 'object', properties: { sql: SQL_ARG, binds: BINDS_ARG }, required: ['sql'] }),
+      run: onConnection(async (args, name) => {
         const checked = checkReadOnly(args['sql'])
         if (!checked.ok) return fail(checked.reason)
         const binds = bindsOf(args)
         if (binds === 'invalid') return fail('binds must be an array or an object.')
-        return { text: formatPlan(await timed((db) => db.runtimePlan(checked.sql, bindsFor(checked.sql, binds))), 'Actual plan (the query was executed, results discarded):') }
-      },
+        return { text: formatPlan(await timed(name, (db) => db.runtimePlan(checked.sql, bindsFor(checked.sql, binds))), 'Actual plan (the query was executed, results discarded):') }
+      }),
     },
     {
       name: 'impact_check',
       description:
         'Before proposing a new or changed index on a table: list the other recorded queries that use the table (SELECT and DML), the write volume, and how existing indexes are used. Use it so the fix for one query does not slow down others.',
-      inputSchema: { type: 'object', properties: { table: { type: 'string' }, schema: { type: 'string' }, limit: { type: 'number', default: 15 } }, required: ['table'] },
-      async run(args) {
+      inputSchema: withConnection({ type: 'object', properties: { table: { type: 'string' }, schema: { type: 'string' }, limit: { type: 'number', default: 15 } }, required: ['table'] }),
+      run: onConnection(async (args, name) => {
         const table = args['table']
         const schema = args['schema']
         if (typeof table !== 'string' || !table.trim()) return fail('table is required.')
         if (schema !== undefined && typeof schema !== 'string') return fail('schema must be a string.')
         const limit = Math.min(Math.max(Math.trunc(Number(args['limit'] ?? 15)) || 15, 1), 50)
-        const info = await timed((db) => db.impact(table.trim(), schema?.trim() || undefined, limit))
+        const info = await timed(name, (db) => db.impact(table.trim(), schema?.trim() || undefined, limit))
         return info ? { text: formatImpact(info) } : fail(`Table not found or not visible: ${schema ? `${schema}.` : ''}${table}`)
-      },
+      }),
     },
     {
       name: 'captured_sql',
       description:
         'Find the SQL the application actually sent to the database (MyBatis, JPA/Hibernate, JDBC) by a fragment such as a table name or a distinctive part of the query. Returns the exact SQL text, execution counts and, on Oracle, sampled bind values. Use it to get the real SQL behind a mapper or repository method instead of guessing.',
-      inputSchema: { type: 'object', properties: { contains: { type: 'string', description: 'Table name or SQL fragment (case-insensitive), at least 3 characters.' }, limit: { type: 'number', default: 5 } }, required: ['contains'] },
-      async run(args) {
+      inputSchema: withConnection({ type: 'object', properties: { contains: { type: 'string', description: 'Table name or SQL fragment (case-insensitive), at least 3 characters.' }, limit: { type: 'number', default: 5 } }, required: ['contains'] }),
+      run: onConnection(async (args, name) => {
         const fragment = args['contains']
         if (typeof fragment !== 'string' || fragment.trim().length < 3) return fail('contains must be at least 3 characters.')
         const limit = Math.min(Math.max(Math.trunc(Number(args['limit'] ?? 5)) || 5, 1), 20)
-        return { text: formatCaptured(await timed((db) => db.captured(fragment.trim(), limit)), fragment.trim()) }
-      },
+        return { text: formatCaptured(await timed(name, (db) => db.captured(fragment.trim(), limit)), fragment.trim()) }
+      }),
     },
     {
       name: 'compare',
       description: `RUN the original query and a rewritten/hinted candidate for real, per bind set: one unmeasured warm-up each, then ${COMPARE_ROUNDS} runs alternating the order, reporting the median (up to ${MAX_COMPARE_SETS} sets; pick values from the statistics — a frequent value, a rare one, one with no rows, and NULL or a boundary value when the rewrite touches NVL, OR or a range). Returns row counts, timings, buffers (Oracle) and whether the results are identical (Oracle also flags a different row order). Rows are not returned. The user approves each call.`,
-      inputSchema: {
+      inputSchema: withConnection({
         type: 'object',
         properties: {
           original: SQL_ARG,
@@ -414,8 +450,8 @@ export function createTools(adapter: () => Promise<Adapter>, options: ToolOption
           binds_list: { type: 'array', items: BINDS_ARG, description: 'Bind sets to run both queries with — one set may name every placeholder of both queries; each query gets only the binds it uses. Omit when the queries have no bind variables.' },
         },
         required: ['original', 'candidate'],
-      },
-      async run(args) {
+      }),
+      run: onConnection(async (args, name) => {
         const original = checkReadOnly(args['original'])
         if (!original.ok) return fail(`original: ${original.reason}`)
         const candidate = checkReadOnly(args['candidate'])
@@ -429,23 +465,25 @@ export function createTools(adapter: () => Promise<Adapter>, options: ToolOption
         for (const binds of list as (Binds | undefined)[]) {
           const label = binds === undefined ? '(none)' : JSON.stringify(binds)
           // 쿼리마다 그 쿼리에 나오는 바인드만, 새 객체로 (드라이버가 넘긴 객체를 바꾼다)
-          const measured = await timed((db) => measureBoth(db, { sql: original.sql, binds: bindsFor(original.sql, binds) }, { sql: candidate.sql, binds: bindsFor(candidate.sql, binds) }, cap), 2 + 2 * COMPARE_ROUNDS)
+          const measured = await timed(name, (db) => measureBoth(db, { sql: original.sql, binds: bindsFor(original.sql, binds) }, { sql: candidate.sql, binds: bindsFor(candidate.sql, binds) }, cap), 2 + 2 * COMPARE_ROUNDS)
           rows.push({ label, ...measured })
         }
         return { text: formatCompare(rows) }
-      },
+      }),
     },
     {
       name: 'report',
       description:
-        'Write the final tuning report as one HTML file in the project folder (sql-tuning-reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length.',
-      inputSchema: REPORT_SCHEMA,
-      async run(args) {
-        const parsed = parseReport(args)
+        'Write the final tuning report as one HTML file in the project folder (sql-tuning-reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length. The top of the report is conclusion, causes, tried and next: short lines a reader skims — one thing per line, plain Korean words instead of jargon (값 종류 rather than cardinality), each number once, backticks only around names. Lines that are too long or use markdown are sent back.',
+      inputSchema: names.length > 0 ? withConnection(REPORT_SCHEMA) : REPORT_SCHEMA,
+      run: onConnection(async (args, name) => {
+        // 결과서에는 연결 이름만(주소 · 계정 없음) — 이름 없는 연결 하나면 적지 않는다
+        const parsed = parseReport(name ? { ...args, connection: name } : args)
         if (!parsed.ok) return fail(parsed.error)
         const cwd = options.report?.cwd ?? process.cwd()
         const now = options.report?.now?.() ?? new Date()
-        const hide = hiddenValues(options.report?.databaseUrl ?? '', parsed.input.schema)
+        const urls = [options.report?.databaseUrl ?? '', ...(options.report?.databaseUrls ?? [])].filter(Boolean)
+        const hide = [...new Set(urls.flatMap((url) => hiddenValues(url, parsed.input.schema)))]
         const html = renderReport(parsed.input, { at: now, hide })
         const file = await writeReport(cwd, html, now, (id) => buildMeta(parsed.input, id, now, hide))
         const lines = [`Report written: ${file}`, 'Tell the user this path. It is a local file; open it in a browser (print to PDF if needed).']
@@ -453,7 +491,7 @@ export function createTools(adapter: () => Promise<Adapter>, options: ToolOption
         const hint = await gitignoreHint(cwd)
         if (hint) lines.push('', `The report folder \`${hint}\` is not in .gitignore — ask the user whether to add it so reports are not committed (this plugin does not edit .gitignore).`)
         return { text: lines.join('\n') }
-      },
+      }),
     },
     {
       name: 'delete_report',
@@ -471,15 +509,15 @@ export function createTools(adapter: () => Promise<Adapter>, options: ToolOption
     {
       name: 'query',
       description: `Run a read-only SELECT and return at most ${options.rowLimit} rows — for checking data distribution or dictionary views. Prefer explain/table_info; the user approves each call.`,
-      inputSchema: { type: 'object', properties: { sql: SQL_ARG }, required: ['sql'] },
-      async run(args) {
+      inputSchema: withConnection({ type: 'object', properties: { sql: SQL_ARG }, required: ['sql'] }),
+      run: onConnection(async (args, name) => {
         const checked = checkReadOnly(args['sql'])
         if (!checked.ok) return fail(checked.reason)
-        const result = await timed((db) => db.query(checked.sql, options.rowLimit))
+        const result = await timed(name, (db) => db.query(checked.sql, options.rowLimit))
         const lines = [result.columns.join(' | '), ...result.rows.map((row) => row.map((cell) => (cell === null || cell === undefined ? 'NULL' : String(cell))).join(' | '))]
         if (result.truncated) lines.push(`(truncated to ${options.rowLimit} rows)`)
         return { text: lines.join('\n') }
-      },
+      }),
     },
   ]
 }

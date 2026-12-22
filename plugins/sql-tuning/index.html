@@ -112,24 +112,6 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--rule-strong);border-top-color:var(--probe);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-/* 연결 · 표준 한 줄 (눌러서 펼침) */
-.strip{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 6px 4px 12px;border-radius:12px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);font-size:12.5px}
-.strip .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ink-3);box-shadow:0 0 0 3px var(--rule)}
-.strip .dot.ok{background:var(--pass);box-shadow:0 0 0 3px var(--pass-wash)}
-.strip .dot.bad{background:var(--bad);box-shadow:0 0 0 3px var(--bad-wash)}
-.strip .txt{flex:1;min-width:0;color:var(--ink-2);overflow-wrap:anywhere;text-wrap:pretty}
-.strip .txt b{color:var(--ink);font-weight:650}
-.strip.bad{background:var(--bad-wash)}
-.strip.bad .txt b{color:var(--bad)}
-.strip .btn{flex:none}
-.detail{display:grid;gap:8px;margin-top:-6px}
-.drow{display:flex;align-items:center;gap:6px 10px;padding:8px 8px 8px 12px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--rule);background:var(--sheet);font-size:12.5px;flex-wrap:wrap}
-.drow .nm{flex:1 1 160px;min-width:0;display:grid}
-.drow .nm span{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
-.drow .nm .w{color:var(--warn);font-weight:600}
-.drow .nm .w2{color:var(--bad)}
-.detail .fallback{margin:0 2px}
-.detail .fallback code{color:var(--ink-2)}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 11px;border:0;border-radius:8px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:12.5px;font-weight:600;white-space:nowrap;transition:transform .12s var(--ease),background-color .15s,box-shadow .15s,filter .15s,color .15s}
 .btn:hover{background:var(--well)}
@@ -156,15 +138,6 @@ main{display:flex;flex-direction:column;gap:14px;padding:16px}
 .chip.ok{background:var(--pass-wash);color:var(--pass)}
 .chip.warn{background:var(--warn-wash);color:var(--warn)}
 .chip.off{background:var(--well);color:var(--ink-2);font-weight:600;box-shadow:inset 0 0 0 1px var(--rule)}
-.fallback{margin:-4px 2px 0;font-size:12px;color:var(--ink-3);text-wrap:pretty}
-/* 규칙 */
-.rules{display:grid}
-.rules .lh{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3);padding:0 2px 4px}
-.rule{display:grid;grid-template-columns:58px minmax(0,1fr);gap:8px;padding:6px 2px;border-top:1px solid var(--rule);font-size:12.5px;align-items:baseline}
-.rule b{font:600 11.5px var(--mono);color:var(--ink)}
-.rule span{color:var(--ink-2);text-wrap:pretty}
-.rules .scroll{max-height:216px;overflow:auto}
-.more{justify-self:start;margin:2px 0 -2px}
 /* 확인 상자 */
 .confirm{padding:12px;border-radius:8px;background:var(--bad-wash);display:grid;gap:10px;font-size:12.5px}
 .confirm.caution{background:var(--warn-wash)}
@@ -206,6 +179,22 @@ textarea:focus{outline:0;box-shadow:0 0 0 1.5px var(--probe),0 0 0 4px var(--pro
 .preview li b{font:600 11.5px var(--mono)}
 .ed-note{padding:12px 16px 0}
 .ed-foot{padding:12px 16px 16px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+/* 제목 줄 오른쪽 단추 둘 — [설정] · [표준] (시안 2026-12-22 panel-v2) */
+.top2{display:flex;align-items:flex-start;gap:8px 12px}
+.top2 .tt{flex:1;min-width:0}
+.top2 .acts{flex:none;gap:4px;padding-top:1px}
+/* 표준 화면 — 옛 [고치기] 화면을 이어받는다 */
+.ed-top .tt span{display:block;font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
+.ed-top .tt span code{color:var(--ink-2)}
+.sacts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:12px 16px 0}
+.sacts .sp{flex:1}
+.sacts .confirm{flex-basis:100%}
+.ed-foot .hint{flex:1 1 160px;align-self:center;font-size:12px;color:var(--ink-3);text-wrap:pretty}
+.ed-foot .acts{margin-left:auto}
+.none{margin:14px 16px 16px;padding:16px 14px;border-radius:12px;background:var(--sheet);box-shadow:0 0 0 1px var(--rule);display:grid;gap:6px}
+.none b{font-size:14px;font-weight:650}
+.none p{margin:0;font-size:12.5px;color:var(--ink-2);text-wrap:pretty}
+.none .acts{margin-top:6px}
 
 .dpage{display:flex;flex-direction:column;gap:12px;padding:16px 16px 24px}
 .dtop{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px}
@@ -237,24 +226,22 @@ textarea:focus{outline:0;box-shadow:0 0 0 1.5px var(--probe),0 0 0 4px var(--pro
 <input id="picker" type="file" accept=".md,.markdown,text/markdown" hidden>
 
 <script>
-// SQL 튜닝 패널 (#1232, 목록 시안 2026-11-10) — 튜닝 이력 목록이 주인공: 프로젝트 sql-tuning-reports/ 의 결과서마다 meta.json 한 줄. 연결 · 사내 SQL 표준은 맨 위 한 줄(눌러서 펼침).
+// SQL 튜닝 패널 (#1232, 목록 시안 2026-11-10 · 단추 둘 시안 2026-12-22) — 튜닝 이력 목록이 주인공: 프로젝트 sql-tuning-reports/ 의 결과서마다 meta.json 한 줄.
+// 제목 줄 오른쪽에 단추 둘만 — [설정](앱의 설정 대화상자: 연결 정보 · 연결 확인) · [표준](표준 화면). 연결 상태는 패널에 두지 않는다(연결은 최대 4개, 확인은 설정 화면).
 // 이력은 서비스의 `reports` 소식(결과서 폴더가 바뀜)과 패널이 다시 보일 때 읽는다. 규격은 .interface-design/system.md.
 // 표준: 프로젝트 파일 `.litecode/sql-standard.md`(팀이 커밋해 같이 씀, 권한 projectWrite) 가 있으면 그것, 없으면 zip 에 든 스킬의
-// references/sql-standard.md(플러그인 기본). 스킬도 같은 순서로 읽는다. 연결: 앱이 가진 설정 칸 값의 요약(비밀번호는 저장됐나만) ·
-// [연결 확인](settingsCheck) · [연결 정보 고치기](앱의 설정 폼 — 값을 쓰는 입력칸은 패널에 없다). 앱과는 통로로만 말한다:
+// references/sql-standard.md(플러그인 기본). 스킬도 같은 순서로 읽는다. 앱과는 통로로만 말한다:
 // parent.postMessage({ litecode: 1, id, method, params }) — 서비스의 service.call 한 가지
 
 const PROJECT_FILE = '.litecode/sql-standard.md'
 const BUNDLED = { skill: 'sql-tuning', path: 'references/sql-standard.md' }
 const RULE_ID = /\b[A-Z]{2,5}-\d{1,4}\b/
-const PREVIEW_RULES = 3
 const REPORTS = 'sql-tuning-reports'
 const REPORT_LIMIT = 30 // 최신 이만큼의 meta.json 만 읽는다
 const QUIET_MS = 1500 // 마지막 소식 뒤 이만큼 조용하면 읽는다
 const MAX_WAIT_MS = 5000 // 소식이 계속 와도 첫 소식 뒤 이 안에는 읽는다
 const SLOW_MS = 300 // 읽기가 이보다 오래 걸릴 때만 "읽는 중…"
 const MARK_MS = 6000 // 새로 · 바뀜 칩이 보이는 시간
-const LABELS = { host: '호스트', port: '포트', service: '서비스 이름', user: '아이디', password: '비밀번호', schema: '스키마' }
 const ERRORS = {
   'no-project': '열린 프로젝트가 없습니다',
   'not-on': '이 프로젝트에서 SQL 튜닝이 꺼져 있습니다',
@@ -264,7 +251,6 @@ const ERRORS = {
   'not-text': 'UTF-8 글이 아닙니다',
   'no-settings': '연결 정보 칸이 없습니다',
   'io-failed': '앱이 요청을 처리하지 못했습니다',
-  'check-unavailable': '[연결 확인] 은 설치를 끝내고 서비스가 켜진 뒤에 됩니다 — 설정 › 기능 › 플러그인 › SQL 튜닝 에서 해 주세요',
   'no-window': '이 플러그인 탭이 보이는 상태에서 다시 눌러 주세요',
   'service-off': 'SQL 튜닝 서비스가 켜져 있지 않습니다 — 설정 › 기능 › 플러그인에서 켜 주세요',
   'service-failed': '서비스가 요청을 처리하지 못했습니다',
@@ -305,8 +291,6 @@ const RELAY = {
   'project.removeFile': 'removeFile',
   'project.openFile': 'openFile',
   'project.info': 'projectInfo',
-  'settings.summary': 'settingsSummary',
-  'settings.check': 'settingsCheck',
   'settings.open': 'settingsOpen',
   'skills.readFile': 'bundledFile',
   'reports.delete': 'deleteReport',
@@ -325,21 +309,15 @@ const soft = (promise) =>
   })
 
 const state = {
-  load: 'loading', // 'loading' | 'ready' | 'off'(서비스 꺼짐 — 표준 · 연결 · 이력을 읽지 못함)
+  load: 'loading', // 'loading' | 'ready' | 'off'(서비스 꺼짐 — 표준 · 이력을 읽지 못함)
   project: '',
   std: undefined, // { source: 'project' | 'bundled' | 'none', text, modified? }
   bundledRules: 0,
-  conn: undefined, // settings.summary 또는 { error, code }
-  check: undefined, // { text, isError } — 마지막 [연결 확인] 결과
-  checkAt: undefined,
   busy: '',
-  message: undefined, // { title, text? } — 표준 오류 한 줄
-  connMessage: undefined, // 연결 오류 한 줄 (확인 · 설정 열기 호출이 던진 것)
+  message: undefined, // { title, text? } — 오류 한 줄 (표준 화면 · 설정 열기)
   confirm: undefined, // { kind: 'reset' } | { kind: 'replace', name, text }
-  more: false,
-  edit: undefined, // { text, mode: 'edit' | 'preview' }
+  edit: undefined, // 표준 화면 — { text, base, mode: 'edit' | 'preview', leave?: true(바꾼 것을 버릴지 묻는 중) }
   fatal: undefined,
-  detail: false, // 맨 위 한 줄 아래 연결 · 표준 펼침
   list: undefined, // { rows, total, truncated, readAt } — 마지막으로 읽은 튜닝 이력
   listError: undefined, // 첫 읽기가 실패했을 때 글(이전 목록이 없을 때만)
   readFailed: false, // 이전 목록이 있는데 이번 읽기가 실패 → "낡은 목록"
@@ -391,13 +369,6 @@ async function loadStandard() {
   else state.std = { source: 'none', text: '' }
 }
 
-async function loadConnection() {
-  state.conn = await call('settings.summary').catch((error) => {
-    if (isOff(error)) throw error
-    return { error: errorText(error), code: error?.message }
-  })
-}
-
 async function load() {
   state.load = 'loading'
   state.fatal = undefined
@@ -406,7 +377,7 @@ async function load() {
   try {
     const info = await soft(call('project.info'))
     state.project = info?.name ?? ''
-    await Promise.all([loadStandard(), loadConnection()])
+    await loadStandard()
     state.load = 'ready'
   } catch (error) {
     if (isOff(error)) state.load = 'off'
@@ -418,7 +389,7 @@ async function load() {
   render()
 }
 
-/** 일을 하나 — 도는 동안 단추를 막고, 실패는 그 카드 안 한 줄 */
+/** 일을 하나 — 도는 동안 단추를 막고, 실패는 그 화면 안 한 줄 */
 async function run(name, task, where = 'message') {
   state.busy = name
   state[where] = undefined
@@ -431,8 +402,7 @@ async function run(name, task, where = 'message') {
       state.edit = undefined
       state.confirm = undefined
     } else {
-      state.detail = true
-      state[where] = { title: where === 'connMessage' ? '연결 정보를 다루지 못했습니다' : '처리하지 못했습니다', text: errorText(error) }
+      state[where] = { title: '처리하지 못했습니다', text: errorText(error) }
     }
   }
   state.busy = ''
@@ -469,6 +439,7 @@ function resetStandard() {
     await call('project.removeFile', { path: PROJECT_FILE })
     state.confirm = undefined
     await loadStandard()
+    syncEdit()
     toast(state.std.source === 'bundled' ? '이 프로젝트 파일을 지웠습니다 — 새 대화부터 플러그인 기본 표준을 씁니다' : '이 프로젝트 파일을 지웠습니다 — 표준 없이 답합니다')
   })
 }
@@ -569,7 +540,7 @@ async function fetchReports() {
   return { rows, total: names.length, truncated, readAt: Date.now() }
 }
 
-const signature = (row) => JSON.stringify([row.file, row.meta && [row.meta.verdict, row.meta.target, row.meta.cost, row.meta.compare, row.meta.cause, row.meta.index_proposed]])
+const signature = (row) => JSON.stringify([row.file, row.meta && [row.meta.verdict, row.meta.target, row.meta.cost, row.meta.compare, row.meta.cause, row.meta.conclusion, row.meta.causes, row.meta.index_proposed]])
 let markTimer
 function markChanges(before, after) {
   if (!before) return
@@ -898,10 +869,18 @@ function reportRow(row) {
       el('div', { class: 'l1' }, el('span', { class: 'tgt', title: meta.kind ?? '' }, meta.target), el('span', { class: 'when' }, when(row.at))),
       el('div', { class: 'l2' }, nums, el('span', { class: 'acts' }, evidence, remove)),
       delBox,
-      !ok && meta.cause && el('div', { class: 'reason' }, el('div', {}, el('span', { class: 'at' }, meta.cause.title)), el('span', { class: 'msg' }, meta.cause.text)),
+      !ok && reason(meta),
       meta.index_proposed && el('p', { class: 'note warn' }, el('b', {}, '인덱스 제안이 있습니다'), ' — 쓰기 부하 확인 뒤에 적용하세요. 결과서에 DDL 이 있습니다.'),
     ),
   )
+}
+
+// 보류 이유 — 0.17 부터 meta 는 conclusion · causes, 0.16 까지는 cause{title,text}. 둘 다 읽는다
+function reason(meta) {
+  const plain = (value) => value && value.replace(/`/g, '') // 결과서의 `이름` 표시는 패널에서는 글자만
+  const title = plain(meta.conclusion ?? meta.cause?.title)
+  const text = plain(meta.causes?.join(' ') ?? meta.cause?.text)
+  return title && el('div', { class: 'reason' }, el('div', {}, el('span', { class: 'at' }, title)), text && el('span', { class: 'msg' }, text))
 }
 
 function historyCard() {
@@ -917,7 +896,7 @@ function historyCard() {
   } else if (!list) {
     body = el('div', { class: 'loading', role: 'status' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), '튜닝 이력을 읽는 중…')
   } else if (rows.length === 0) {
-    body = el('div', { class: 'empty' }, el('b', {}, '아직 튜닝한 SQL 이 없습니다'), el('p', {}, '대화에서 튜닝하려는 쿼리를 알려 주면 AI 가 원본과 고친 SQL 의 실행 계획 · 결과를 비교하고 결과서를 만듭니다. 끝난 튜닝이 여기에 한 줄씩 쌓입니다.'), el('div', { class: 'ex' }, el('span', {}, '이렇게 말해 보세요'), el('code', {}, 'OrderMapper.selectOrdersByDay 튜닝해 줘')), el('p', { class: 'note', style: 'margin:2px 0 0' }, '연결과 표준이 위에서 준비됐는지 먼저 확인하세요.'))
+    body = el('div', { class: 'empty' }, el('b', {}, '아직 튜닝한 SQL 이 없습니다'), el('p', {}, '대화에서 튜닝하려는 쿼리를 알려 주면 AI 가 원본과 고친 SQL 의 실행 계획 · 결과를 비교하고 결과서를 만듭니다. 끝난 튜닝이 여기에 한 줄씩 쌓입니다.'), el('div', { class: 'ex' }, el('span', {}, '이렇게 말해 보세요'), el('code', {}, 'OrderMapper.selectOrdersByDay 튜닝해 줘')), el('p', { class: 'note', style: 'margin:2px 0 0' }, '[설정] 에서 연결을, [표준] 에서 사내 SQL 표준을 먼저 확인하세요.'))
   } else {
     let shown = state.filter === 'hold' ? rows.filter((row) => row.meta?.verdict === 'hold') : rows.slice()
     if (state.sort === 'hold') shown = [...shown.filter((row) => row.meta?.verdict === 'hold'), ...shown.filter((row) => row.meta?.verdict !== 'hold')]
@@ -956,173 +935,6 @@ addEventListener('keydown', (event) => {
   to.scrollIntoView({ block: 'nearest' })
 })
 
-/** [연결 확인] 결과 문장("연결됨 — Oracle … (12ms)")에서 응답 시간만 뽑는다 — 못 뽑으면 undefined */
-const responseMs = (text) => /\((\d+(?:\.\d+)?)\s*ms\)/i.exec(text)?.[1]
-const bold = (text) => el('b', {}, text)
-
-function standardText() {
-  const std = state.std
-  if (!std) return ''
-  if (std.source === 'none') return ['표준 ', bold('없음')]
-  return ['표준 ', bold(std.source === 'project' ? '프로젝트 파일' : '플러그인 기본'), ` (규칙 ${rulesOf(std.text).length})`]
-}
-
-/** 맨 위 한 줄 — 연결 상태 + 표준. 눌러서 아래에 연결 · 표준을 펼친다 */
-function stripView() {
-  const view = state.conn
-  const loading = state.load === 'loading' && !view
-  const checking = state.busy === 'check'
-  const missing = view && !view.error ? view.missing ?? [] : []
-  const v = view?.values ?? {}
-  const db = 'Oracle'
-  const who = `${v.user ? `${v.user}@` : ''}${v.host ?? ''}`
-  let tone = ''
-  let text
-  if (loading) text = '연결 · 표준을 읽는 중…'
-  else if (view?.error) [tone, text] = ['bad', [bold('연결 정보를 읽지 못했습니다'), ` — ${view.error}`]]
-  else if (checking) text = '연결을 확인하는 중…'
-  else if (missing.length > 0) [tone, text] = ['bad', [bold('연결 칸이 비어 있습니다'), ` — 설정에서 ${missing.map((key) => LABELS[key] ?? key).join(' · ')} 을(를) 채워야 튜닝 비교가 됩니다.`]]
-  else if (state.check?.isError) {
-    const raw = state.check.text || '연결 실패'
-    const reason = raw.replace(/^연결\s*(실패|안\s*됨)\s*[—:-]?\s*/, '').trim() || raw
-    ;[tone, text] = ['bad', [bold('연결 실패'), ` — ${reason}. 목록은 볼 수 있지만 새 튜닝은 DB 를 확인할 수 없습니다.`]]
-  } else if (state.check) {
-    const ms = responseMs(state.check.text)
-    ;[tone, text] = ['ok', [bold(`${db} 연결됨`), ms ? ` · 응답 ${ms}ms` : '', who ? ` · ${who}` : '', ' · ', standardText()]]
-  } else text = [bold(db), who ? ` · ${who}` : '', ' · 연결 확인 전 · ', standardText()]
-  const dot = tone === 'bad' ? ' bad' : tone === 'ok' ? ' ok' : ''
-  return el(
-    'div',
-    { class: `strip ${tone}`.trim(), role: tone === 'bad' ? 'alert' : 'status' },
-    el('span', { class: `dot${dot}`, 'aria-hidden': 'true' }),
-    el('span', { class: 'txt' }, text),
-    !loading && el('button', { type: 'button', class: 'btn ghost', 'data-fk': 'detail', 'aria-expanded': String(state.detail), onclick: () => ((state.detail = !state.detail), render()) }, state.detail ? '접기 ▾' : '연결 · 표준 ▾'),
-  )
-}
-
-function connectionRow() {
-  const view = state.conn
-  const error = view?.error
-  const missing = view && !error ? view.missing ?? [] : []
-  const v = view?.values ?? {}
-  const checking = state.busy === 'check'
-  const needFix = !error && (state.check?.isError || missing.length > 0)
-  const where = `Oracle · ${v.user ? `${v.user}@` : ''}${v.host || '호스트 없음'}${v.port ? `:${v.port}` : ''}${v.service ? `/${v.service}` : ''}`
-  const saved = view?.saved?.includes('password')
-  return [
-    el(
-      'div',
-      { class: 'drow' },
-      el(
-        'span',
-        { class: 'nm' },
-        bold(view?.target === 'project' ? '연결 · 이 프로젝트 값' : '연결'),
-        error ? el('span', { class: 'w2' }, error) : el('span', {}, where),
-        !error && el('span', {}, v.schema && `스키마 ${v.schema} · `, saved ? '비밀번호 저장됨 · 값은 보이지 않습니다' : el('span', { class: 'w' }, '비밀번호 없음')),
-      ),
-      el(
-        'span',
-        { class: 'acts' },
-        button(
-          checking ? '확인하는 중…' : '연결 확인',
-          () =>
-            void run(
-              'check',
-              async () => {
-                state.check = undefined
-                state.check = await call('settings.check')
-                state.checkAt = Date.now()
-              },
-              'connMessage',
-            ),
-          { disabled: !!error || missing.length > 0, fk: 'check' },
-        ),
-        !error &&
-          button(
-            '설정 열기',
-            () =>
-              void run(
-                'open',
-                async () => {
-                  const { saved: changed } = await call('settings.open')
-                  if (!changed) return
-                  state.check = undefined
-                  await loadConnection()
-                },
-                'connMessage',
-              ),
-            { kind: needFix ? 'tint' : '', out: true, fk: 'open' },
-          ),
-      ),
-    ),
-    state.check?.isError && !checking && el('p', { class: 'note fallback' }, '호스트 · 포트가 맞는지, DB 가 켜져 있는지 확인하고 [설정 열기] 에서 고친 뒤 다시 확인하세요.'),
-    inlineError(state.connMessage),
-  ]
-}
-
-function standardRows() {
-  const std = state.std
-  if (!std) return []
-  const own = std.source === 'project'
-  const none = std.source === 'none'
-  const rules = rulesOf(std.text)
-  const confirm = state.confirm
-  const nameSub = own ? `${PROJECT_FILE} · 규칙 ${rules.length}${std.modified ? ` · ${day(std.modified)} 수정` : ''}` : none ? '표준 없이 답합니다' : `플러그인 기본 · 규칙 ${rules.length} · 고치면 이 프로젝트 파일이 새로 생깁니다`
-  const openFile = () => void call('project.openFile', { path: PROJECT_FILE }).catch((error) => ((state.message = { title: '파일을 열지 못했습니다', text: errorText(error) }), render()))
-  const rest = rules.slice(PREVIEW_RULES)
-  const ruleRow = (rule) => el('div', { class: 'rule' }, el('b', {}, rule.id), el('span', {}, rule.text))
-  const box =
-    confirm?.kind === 'reset'
-      ? el(
-          'div',
-          { class: 'confirm', role: 'alertdialog', 'aria-labelledby': 'cf-t' },
-          el('div', {}, el('b', { id: 'cf-t' }, '이 프로젝트의 표준 파일을 지울까요?'), el('p', {}, el('code', {}, PROJECT_FILE), ` 를 지우고 ${state.bundledRules ? '새 대화부터 플러그인 기본 표준을 씁니다' : '플러그인 기본 표준이 없어 표준 없이 답합니다'}. 커밋한 파일이면 지운 것도 커밋해야 팀에 반영됩니다.`)),
-          el('div', { class: 'acts' }, button('취소', cancelConfirm, { fk: 'cancel' }), button('지우기', () => void resetStandard(), { kind: 'solid-bad' })),
-        )
-      : confirm?.kind === 'replace'
-        ? el(
-            'div',
-            { class: 'confirm caution', role: 'alertdialog', 'aria-labelledby': 'cf-t' },
-            el('div', {}, el('b', { id: 'cf-t' }, `${confirm.name} 로 ${own ? '바꿀까요' : '만들까요'}?`), el('p', {}, `규칙 ${rulesOf(confirm.text).length}개가 든 파일로 `, el('code', {}, PROJECT_FILE), ` 를 ${own ? '바꿉니다' : '만듭니다'}. 새 대화부터 적용되고, 커밋하면 팀에도 쓰입니다.`)),
-            el('div', { class: 'acts' }, button('취소', cancelConfirm, { fk: 'cancel' }), button(own ? '바꾸기' : '만들기', () => void run('replace', () => saveStandard(confirm.text, () => (state.confirm = undefined))), { kind: 'primary' })),
-          )
-        : undefined
-  return [
-    el(
-      'div',
-      { class: 'drow' },
-      el('span', { class: 'nm' }, bold(own ? '표준 · 팀 공유' : '표준'), el('span', {}, nameSub)),
-      !box &&
-        el(
-          'span',
-          { class: 'acts' },
-          button(none ? '새로 쓰기' : '고치기', () => ((state.edit = { text: std.text, mode: 'edit' }), (state.message = undefined), render()), { kind: none ? 'tint' : '', fk: 'edit' }),
-          button(none ? '.md 로 가져오기' : '.md 로 바꾸기', () => picker.click(), { fk: 'pick' }),
-          own && button('열기', openFile, { kind: 'ghost', out: true }),
-          own && button('플러그인 기본으로', () => ((state.confirm = { kind: 'reset' }), (state.message = undefined), render()), { kind: 'danger', fk: 'resetask' }),
-        ),
-    ),
-    box,
-    inlineError(state.message),
-    !box && own && el('p', { class: 'fallback' }, state.bundledRules ? `이 파일을 지우면 플러그인 기본 표준(규칙 ${state.bundledRules}개)을 씁니다.` : '이 파일을 지우면 표준 없이 답합니다.'),
-    !box && std.source === 'bundled' && el('p', { class: 'fallback' }, el('code', {}, PROJECT_FILE), ' 를 만들면 이 프로젝트는 그 표준을 씁니다.'),
-    !box &&
-      rules.length > 0 &&
-      el(
-        'div',
-        { class: 'rules' },
-        el('div', { class: 'lh' }, '규칙'),
-        rules.slice(0, PREVIEW_RULES).map(ruleRow),
-        state.more && el('div', { class: 'scroll', tabindex: '0', 'aria-label': '나머지 규칙' }, rest.map(ruleRow)),
-        rest.length > 0 && el('button', { type: 'button', class: 'link more', 'data-fk': 'more', 'aria-expanded': String(state.more), onclick: () => ((state.more = !state.more), render()) }, state.more ? '접기' : `규칙 ${rest.length}개 더 보기`),
-      ),
-  ]
-}
-
-function detailView() {
-  return el('div', { class: 'detail' }, connectionRow(), standardRows())
-}
-
 /** 아주 작은 Markdown 미리보기 — 제목 · 목록 · 굵게 · 코드만 (글은 모두 이스케이프한다) */
 function markdown(text) {
   const box = el('div', { class: 'preview', role: 'document', 'aria-label': '미리보기' })
@@ -1147,41 +959,144 @@ function markdown(text) {
   return box
 }
 
-function editView() {
+/** 표준 화면을 연다 — 처음은 미리보기. 표준이 없으면 "없음" 안내 */
+function openStandard() {
+  const text = state.std?.text ?? ''
+  state.edit = { text, base: text, mode: 'preview' }
+  state.message = undefined
+  state.confirm = undefined
+  render()
+  document.querySelector('[data-fk=back]')?.focus()
+}
+/** 표준을 다시 읽은 뒤 표준 화면의 글을 새 내용으로 */
+function syncEdit() {
+  if (!state.edit) return
+  const text = state.std?.text ?? ''
+  Object.assign(state.edit, { text, base: text, leave: false })
+  if (state.std?.source === 'none') state.edit.mode = 'preview'
+}
+const dirty = () => !!state.edit && state.edit.text !== state.edit.base
+function leaveStandard(force = false) {
+  if (!force && dirty()) {
+    state.edit.leave = true
+    render()
+    document.querySelector('[data-fk=keep]')?.focus()
+    return
+  }
+  state.edit = undefined
+  state.message = undefined
+  state.confirm = undefined
+  render()
+  document.querySelector('[data-fk=std]')?.focus()
+}
+function keepEditing() {
+  state.edit.leave = false
+  render()
+  document.querySelector('[data-fk=back]')?.focus()
+}
+
+function standardView() {
   const edit = state.edit
-  const own = state.std.source === 'project'
-  const leave = () => ((state.edit = undefined), (state.message = undefined), render(), document.querySelector('[data-fk=edit]')?.focus())
+  const std = state.std ?? { source: 'none', text: '' }
+  const own = std.source === 'project'
+  const none = std.source === 'none' && edit.mode !== 'edit'
+  const rules = rulesOf(own || std.source === 'bundled' ? std.text : '').length
+  const meta = own
+    ? [el('code', {}, PROJECT_FILE), ` · 규칙 ${rules}${std.modified ? ` · ${day(std.modified)} 수정` : ''}`]
+    : std.source === 'bundled'
+      ? `플러그인 기본 · 규칙 ${rules}`
+      : '없음 — AI 는 일반 기준으로 답합니다'
+  const confirm = state.confirm
   const seg = (mode, label) =>
     el('button', { type: 'button', role: 'radio', 'aria-checked': String(edit.mode === mode), 'data-fk': `m-${mode}`, onclick: () => ((edit.mode = mode), render()) }, label)
+  const top = el(
+    'div',
+    { class: 'ed-top' },
+    button([icon('back'), '돌아가기'], () => leaveStandard(), { kind: 'ghost', fk: 'back' }),
+    el('div', { class: 'tt' }, el('b', {}, '사내 SQL 표준'), el('span', {}, meta)),
+    !none && el('div', { class: 'seg', role: 'radiogroup', 'aria-label': '보기' }, seg('edit', '편집'), seg('preview', '미리보기')),
+  )
+  const leaveBox =
+    edit.leave &&
+    el(
+      'div',
+      { class: 'ed-note' },
+      el(
+        'div',
+        { class: 'confirm caution', role: 'alertdialog', 'aria-labelledby': 'lv-t' },
+        el('div', {}, el('b', { id: 'lv-t' }, '바꾼 내용을 버릴까요?'), el('p', {}, '저장하지 않은 내용은 사라집니다.')),
+        el('div', { class: 'acts' }, button('계속 고치기', keepEditing, { fk: 'keep' }), button('버리기', () => leaveStandard(true), { kind: 'solid-bad' })),
+      ),
+    )
+  const replaceBox =
+    confirm?.kind === 'replace' &&
+    el(
+      'div',
+      { class: 'confirm caution', role: 'alertdialog', 'aria-labelledby': 'cf-t' },
+      el('div', {}, el('b', { id: 'cf-t' }, `${confirm.name} 로 ${own ? '바꿀까요' : '만들까요'}?`), el('p', {}, `규칙 ${rulesOf(confirm.text).length}개가 든 파일로 `, el('code', {}, PROJECT_FILE), ` 를 ${own ? '바꿉니다' : '만듭니다'}. 새 대화부터 적용되고, 커밋하면 팀에도 쓰입니다.`)),
+      el('div', { class: 'acts' }, button('취소', cancelConfirm, { fk: 'cancel' }), button(own ? '바꾸기' : '만들기', () => void run('replace', () => saveStandard(confirm.text, () => ((state.confirm = undefined), syncEdit()))), { kind: 'primary' })),
+    )
+  if (none)
+    return el(
+      'div',
+      { class: 'ed' },
+      top,
+      leaveBox,
+      el(
+        'div',
+        { class: 'none' },
+        el('b', {}, '이 프로젝트에 쓸 표준이 없습니다'),
+        el('p', {}, '팀 표준 .md 를 가져오거나 새로 쓰면 이 프로젝트 파일로 저장되고, AI 가 규칙 번호를 근거로 답합니다.'),
+        replaceBox || el('div', { class: 'acts' }, button('.md 가져오기', () => picker.click(), { kind: 'tint', fk: 'pick' }), button('새로 쓰기', () => ((edit.mode = 'edit'), render(), document.getElementById('ta')?.focus()), { fk: 'write' })),
+      ),
+      state.message && el('div', { class: 'ed-note' }, inlineError(state.message)),
+    )
+  const openFile = () => void call('project.openFile', { path: PROJECT_FILE }).catch((error) => ((state.message = { title: '파일을 열지 못했습니다', text: errorText(error) }), render()))
+  const resetBox =
+    confirm?.kind === 'reset' &&
+    el(
+      'div',
+      { class: 'confirm', role: 'alertdialog', 'aria-labelledby': 'cf-t' },
+      el('div', {}, el('b', { id: 'cf-t' }, '이 프로젝트의 표준 파일을 지울까요?'), el('p', {}, el('code', {}, PROJECT_FILE), ` 를 지우고 ${state.bundledRules ? `새 대화부터 플러그인 기본 표준(규칙 ${state.bundledRules})을 씁니다` : '플러그인 기본 표준이 없어 표준 없이 답합니다'}. 커밋한 파일이면 지운 것도 커밋해야 팀에 반영됩니다.`)),
+      el('div', { class: 'acts' }, button('취소', cancelConfirm, { fk: 'cancel' }), button('지우기', () => void resetStandard(), { kind: 'solid-bad' })),
+    )
+  const acts = el(
+    'div',
+    { class: 'sacts' },
+    button('.md 로 바꾸기', () => picker.click(), { fk: 'pick' }),
+    own && button('파일 열기', openFile, { kind: 'ghost', out: true }),
+    own && el('span', { class: 'sp' }),
+    own && button('플러그인 기본으로', () => ((state.confirm = { kind: 'reset' }), (state.message = undefined), render()), { kind: 'danger', disabled: !!confirm, fk: 'resetask' }),
+    resetBox || replaceBox,
+  )
   const area = el('textarea', { id: 'ta', 'aria-label': '표준 문서 내용', spellcheck: 'false', placeholder: '# 사내 SQL 개발 표준\n\n- **SQL-01** 규칙 …' })
   area.value = edit.text
   area.addEventListener('input', () => {
     edit.text = area.value
+    const changed = dirty()
     const save = document.querySelector('[data-fk=save]')
-    if (save) save.disabled = !edit.text.trim() || !!state.busy
+    if (save) save.disabled = !changed || !edit.text.trim() || !!state.busy
+    const undo = document.querySelector('[data-fk=undo]')
+    if (undo) undo.disabled = !changed || !!state.busy
   })
+  const changed = dirty()
   return el(
     'div',
     { class: 'ed' },
-    el(
-      'div',
-      { class: 'ed-top' },
-      button([icon('back'), '돌아가기'], leave, { kind: 'ghost', fk: 'back' }),
-      el('div', { class: 'tt' }, el('b', {}, '사내 SQL 표준 고치기'), el('code', {}, PROJECT_FILE, state.project ? ` · ${state.project}` : '')),
-      el('div', { class: 'seg', role: 'radiogroup', 'aria-label': '보기' }, seg('edit', '편집'), seg('preview', '미리보기')),
-    ),
+    top,
+    leaveBox,
+    acts,
     el('div', { class: 'ed-body' }, edit.mode === 'edit' ? area : markdown(edit.text)),
-    el('div', { class: 'ed-note' }, el('div', { class: 'confirm caution' }, el('p', {}, el('b', { style: 'display:inline' }, '저장하면 이 프로젝트 파일이 바뀝니다.'), ' 새 대화부터 적용되고, 커밋하면 팀원에게도 같은 표준이 쓰입니다.'))),
     state.message && el('div', { class: 'ed-note' }, inlineError(state.message)),
     el(
       'div',
       { class: 'ed-foot' },
-      button('취소', leave),
+      el('span', { class: 'hint' }, own ? '저장하면 이 프로젝트 파일이 바뀌고 새 대화부터 적용됩니다.' : '저장하면 이 프로젝트 파일로 만들어집니다.'),
       el(
         'div',
         { class: 'acts' },
-        button('파일로 열기', () => void call('project.openFile', { path: PROJECT_FILE }).catch((error) => ((state.message = { title: '파일을 열지 못했습니다', text: errorText(error) }), render())), { kind: 'ghost', out: true, disabled: !own }),
-        button(state.busy === 'save' ? '저장하는 중…' : '저장', () => void run('save', () => saveStandard(edit.text, () => (state.edit = undefined))), { kind: 'primary', disabled: !edit.text.trim(), fk: 'save' }),
+        button('되돌리기', () => ((edit.text = edit.base), render()), { disabled: !changed, fk: 'undo' }),
+        button(state.busy === 'save' ? '저장하는 중…' : '저장', () => void run('save', () => saveStandard(edit.text, syncEdit)), { kind: 'primary', disabled: !changed || !edit.text.trim(), fk: 'save' }),
       ),
     ),
   )
@@ -1192,7 +1107,18 @@ function mainView() {
   return el(
     'main',
     {},
-    el('header', { class: 'top' }, el('h1', {}, 'SQL 튜닝'), el('p', { class: 'where' }, state.project ? ['프로젝트 ', el('code', {}, state.project), ' 의 튜닝 결과입니다.'] : '이 프로젝트의 튜닝 결과입니다.')),
+    el(
+      'header',
+      { class: 'top top2' },
+      el('div', { class: 'tt' }, el('h1', {}, 'SQL 튜닝'), el('p', { class: 'where' }, state.project ? ['프로젝트 ', el('code', {}, state.project), ' 의 튜닝 결과입니다.'] : '이 프로젝트의 튜닝 결과입니다.')),
+      !off &&
+        el(
+          'div',
+          { class: 'acts' },
+          button('설정', () => void run('open', () => call('settings.open')), { out: true, fk: 'settings' }),
+          button('표준', openStandard, { disabled: state.load === 'loading', fk: 'std' }),
+        ),
+    ),
     off &&
       el(
         'div',
@@ -1202,7 +1128,8 @@ function mainView() {
         el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', 'data-fk': 'retry', onclick: () => void load() }, '다시 확인')),
       ),
     state.fatal && inlineError({ title: '화면을 그리지 못했습니다', text: state.fatal }),
-    off || state.fatal ? undefined : [stripView(), state.detail && state.load !== 'loading' && detailView(), historyCard()],
+    !off && inlineError(state.message),
+    off || state.fatal ? undefined : historyCard(),
   )
 }
 
@@ -1210,7 +1137,7 @@ function render() {
   const app = document.getElementById('app')
   const fk = document.activeElement?.dataset?.fk
   if (state.load === 'off') state.view = undefined
-  app.replaceChildren(state.edit ? editView() : state.view ? reportPage() : mainView())
+  app.replaceChildren(state.edit ? standardView() : state.view ? reportPage() : mainView())
   if (state.confirm && fk !== 'cancel') app.querySelector('[data-fk=cancel]')?.focus()
   else if (fk) {
     const target = app.querySelector(`[data-fk="${CSS.escape(fk)}"]`)
@@ -1218,7 +1145,8 @@ function render() {
   }
 }
 addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && state.confirm) cancelConfirm()
+  if (event.key === 'Escape' && state.edit?.leave) keepEditing()
+  else if (event.key === 'Escape' && state.confirm) cancelConfirm()
   else if (event.key === 'Escape' && state.del?.phase === 'ask') cancelDelete()
   else if (event.key === 'Escape' && state.view && !state.del) closeDetail()
 })

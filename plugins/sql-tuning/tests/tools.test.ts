@@ -239,6 +239,52 @@ describe('도구', () => {
   })
 })
 
+describe('연결 여러 개', () => {
+  const multi = (names: string[], log: string[] = [], close?: (name: string) => Promise<void>) =>
+    Object.fromEntries(
+      createTools(
+        { names, adapter: async (name) => fakeAdapter({ explain: async (sql) => (log.push(`${name} ${sql}`), plan) }), ...(close && { close }) },
+        { rowLimit: 3, timeoutMs: 1000, idleMs: 30 },
+      ).map((tool) => [tool.name, tool]),
+    )
+
+  it('둘 이상이면 DB 도구마다 connection 이 이름 목록(enum)으로 필수 — report 도 이름을 받는다', () => {
+    const tools = multi(['계정계', '정보계'])
+    for (const name of ['explain', 'table_info', 'top_queries', 'runtime_plan', 'impact_check', 'captured_sql', 'compare', 'query', 'report']) {
+      const schema = tools[name]!.inputSchema as { properties: Record<string, { enum?: string[] }>; required?: string[] }
+      expect(schema.properties['connection']?.enum, name).toEqual(['계정계', '정보계'])
+      expect(schema.required, name).toContain('connection')
+    }
+    expect((tools['delete_report']!.inputSchema as { properties: Record<string, unknown> }).properties['connection']).toBeUndefined()
+  })
+
+  it('고른 연결의 어댑터로 간다 — 빠지거나 모르는 이름이면 이름 목록과 함께 거절', async () => {
+    const log: string[] = []
+    const tools = multi(['계정계', '정보계'], log)
+    await tools['explain']!.run({ sql: 'select 1 from dual', connection: '정보계' })
+    expect(log).toEqual(['정보계 select 1 from dual'])
+    expect(await tools['explain']!.run({ sql: 'select 1 from dual' })).toEqual({ text: 'Choose a connection: 계정계, 정보계.', isError: true })
+    expect((await tools['explain']!.run({ sql: 'select 1 from dual', connection: '카드계' })).text).toBe('Unknown connection "카드계". Choose one of: 계정계, 정보계.')
+  })
+
+  it('하나면 connection 은 선택 — 빼도 그 연결로', async () => {
+    const log: string[] = []
+    const tools = multi(['계정계'], log)
+    const schema = tools['explain']!.inputSchema as { required?: string[] }
+    expect(schema.required).toEqual(['sql'])
+    await tools['explain']!.run({ sql: 'select 1 from dual' })
+    expect(log).toEqual(['계정계 select 1 from dual'])
+  })
+
+  it('쉬면 끊기는 연결마다 — 쓴 연결만 닫는다', async () => {
+    const closed: string[] = []
+    const tools = multi(['계정계', '정보계'], [], async (name) => void closed.push(name))
+    await tools['explain']!.run({ sql: 'select 1 from dual', connection: '정보계' })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(closed).toEqual(['정보계'])
+  })
+})
+
 describe('실행계획 글', () => {
   it('hottestStep 은 자기 비용(비용 − 자식 비용)으로 고른다', () => {
     expect(hottestStep(plan.steps)?.id).toBe(2)

@@ -52,6 +52,80 @@ export function missingConnectionFields(env: NodeJS.ProcessEnv): string[] {
   return missing
 }
 
+/** 연결은 최대 이만큼 — 연결 1 은 위 env, 2~ 는 SQL_TUNING_CONN<N>_* (plugin.json 의 conn<N>_* 칸) */
+export const MAX_CONNECTIONS = 4
+
+/** 설정에 적힌 연결 하나 — url 이 없으면 missing 에 빈 칸(plugin.json settings 키) */
+export interface ConnectionSlot {
+  /** 1 부터 */
+  index: number
+  name: string
+  url: string
+  schema?: string
+  missing: string[]
+}
+
+/** 연결 2~ 의 env 를 연결 1 모양(SQL_TUNING_*)으로 옮긴다 — 주소 칸(호스트 · 포트 · 서비스)이 비면 연결 1 값을 물려받는다(같은 DB 의 다른 계정) */
+function slotEnv(env: NodeJS.ProcessEnv, index: number, first: { host?: string; port?: string; service?: string }): NodeJS.ProcessEnv {
+  const own = (key: string): string | undefined => env[`SQL_TUNING_CONN${index}_${key}`]?.trim() || undefined
+  return {
+    SQL_TUNING_HOST: own('HOST') ?? first.host,
+    SQL_TUNING_PORT: own('HOST') ? own('PORT') : (own('PORT') ?? first.port),
+    SQL_TUNING_SERVICE: own('SERVICE') ?? first.service,
+    SQL_TUNING_USER: own('USER'),
+    SQL_TUNING_PASSWORD: env[`SQL_TUNING_CONN${index}_PASSWORD`],
+  }
+}
+
+/** 연결 1 의 주소 칸 — DATABASE_URL 이면 거기서 읽는다 */
+function firstAddress(env: NodeJS.ProcessEnv): { host?: string; port?: string; service?: string } {
+  const direct = env['DATABASE_URL']?.trim()
+  if (direct) {
+    try {
+      const url = new URL(direct)
+      return { host: url.hostname, port: url.port || undefined, service: decodeURIComponent(url.pathname.replace(/^\//, '')) || undefined }
+    } catch {
+      return {}
+    }
+  }
+  return { host: env['SQL_TUNING_HOST']?.trim() || undefined, port: env['SQL_TUNING_PORT']?.trim() || undefined, service: env['SQL_TUNING_SERVICE']?.trim() || undefined }
+}
+
+/** 설정된 연결들 — 연결 1 은 늘 있고(비었으면 missing), 2~ 는 아이디가 있을 때만. 이름이 비면 "연결 N" */
+export function connectionSlots(env: NodeJS.ProcessEnv): ConnectionSlot[] {
+  const first = firstAddress(env)
+  const slots: ConnectionSlot[] = [
+    {
+      index: 1,
+      name: env['SQL_TUNING_NAME']?.trim() || '연결 1',
+      url: databaseUrlFromEnv(env),
+      ...(env['SQL_TUNING_SCHEMA']?.trim() && { schema: env['SQL_TUNING_SCHEMA'].trim() }),
+      missing: missingConnectionFields(env),
+    },
+  ]
+  for (let index = 2; index <= MAX_CONNECTIONS; index++) {
+    if (!env[`SQL_TUNING_CONN${index}_USER`]?.trim()) continue
+    const own = slotEnv(env, index, first)
+    const schema = env[`SQL_TUNING_CONN${index}_SCHEMA`]?.trim()
+    slots.push({
+      index,
+      name: env[`SQL_TUNING_CONN${index}_NAME`]?.trim() || `연결 ${index}`,
+      url: databaseUrlFromEnv(own),
+      ...(schema && { schema }),
+      missing: missingConnectionFields(own).map((key) => `conn${index}_${key}`),
+    })
+  }
+  return slots
+}
+
+/** 같은 이름이 둘 이상인 연결 이름 — AI 가 이름으로 고르므로 겹치면 안 된다 */
+export function duplicateNames(slots: readonly ConnectionSlot[]): string[] {
+  const seen = new Set<string>()
+  const twice = new Set<string>()
+  for (const { name } of slots) (seen.has(name) ? twice : seen).add(name)
+  return [...twice]
+}
+
 /** 붙는 곳 한 줄 — `Oracle tuner@127.0.0.1:1521/FREEPDB1`. 비밀번호는 넣지 않는다 */
 export function connectionTarget(url: string): string {
   try {

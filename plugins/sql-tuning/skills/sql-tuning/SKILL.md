@@ -11,6 +11,10 @@ Answer only in the user's language (Korean for a Korean question). Do not mix in
 
 Do not edit project files (mappers, Java, SQL) either. Show code changes as a diff in the answer, and edit only when the user explicitly asks you to apply them.
 
+## Pick the connection
+
+The user may set up to four named connections (for example 계정계 and 정보계 — sometimes the same database with different accounts). When the tools take a `connection` argument with more than one name, pick the connection from the mapper (its package, datasource or the schema in the SQL) or from what the user said. If you cannot tell, ask the user before calling any tool. Run every tool for one query on the same connection — `compare` the original and the candidate on the connection the query really runs on — and pass the same `connection` to `report`. Say in the answer which connection you used.
+
 ## Read the Oracle notes
 
 This plugin supports Oracle only. Before tuning, read `references/oracle.md` in this skill's folder (relative to the skill's base directory) completely with the file **read** tool, and follow it for binds, syntax, hints and index verification. If the code targets another database, say that only Oracle is supported and stop.
@@ -154,12 +158,15 @@ When a tuning is finished, call `report` once **on your own, without asking** (t
 - Skip it only if the user said not to make reports ("결과서 만들지 마"); remember that for the rest of the conversation.
 
 - Fill it only with values you got from tool output: `compare` (every bind set you ran, with rows, checksum and ms exactly as printed), `explain` (plan lines, costs, the full plan texts), `impact_check` (the index impact). Pass the original and the rewritten SQL as they were tuned; the server builds the diff.
-- Fill `overview` from your own answer, for a reader who was not in the conversation: `summary` (what was asked, why it was slow, what you changed, the result — 2-4 sentences) and `sections` that mirror your answer — Cause (put the plan lines that show it in `code`), ① SQL rewrite (works / not enough / not applicable, and why it is equivalent), ② Hint, ③ Index (proposal), ④ Other, and the split and structure check. Same facts and numbers as the tool output; no new claims; label estimates.
-- Always fill `structure_check` from the "Split and structure check" line of your answer: `result` `found` with the proposal, or `none` with the one-line reason. The report is refused without it.
+- The top of the report is four short fields a reader skims; the details below come from the tool output. Write each line in plain Korean: one thing per line, plain words instead of jargon (값 종류, not cardinality), each number once, backticks only around names. A line over 80 characters, a line break or markdown is sent back.
+  - `conclusion` — the result in one sentence.
+  - `causes` — why it was slow or why the candidate is held, up to 3 lines (required for `hold`).
+  - `tried` — one line per step: `rewrite`, `hint`, `index`, `structure` (the split and structure check — always include it), each with `not_applicable`, `no_effect`, `exists`, `proposed`, `improved` or `check` and a short note with the one number that shows it.
+  - `next` — what the user should do next, up to 3 lines.
 - For dynamic SQL, fill `combinations` with one item per condition combination you checked (`better`, `same` or `worse`, with a short note). If any is `worse`, the verdict is `hold`. One `compare` call takes at most 5 bind sets, and the report holds at most 20, so keep the bind sets per combination small.
 - Always add to `limits` that the numbers come from the development database with its row counts (from `table_info`), and that the plan can differ in production when the data volume or statistics differ.
 - Put anything you estimated, not measured, in `estimates` with the reason. An index that does not exist cannot be measured, so `index.effect_verified` is normally `false`. Put what you could not check in `unknown`.
-- `verdict` is `ok` only when every compare set returned the same result. Otherwise use `hold` and fill `cause` honestly, including what you could not check. Never leave out a failed compare set.
+- `verdict` is `ok` only when every compare set returned the same result. Otherwise use `hold` and fill `causes` honestly, including what you could not check. Never leave out a failed compare set.
 - Fill `standard` and `rules` only from the standard you actually read; if none is installed, omit both.
 - Use no personal data: do not put real names, emails or other values in `label`, and keep literals with personal data out of the SQL (use bind variables). Never put passwords or connection details anywhere. The server hides string bind values and connection details, but it cannot know what else is personal.
 - If the tool returns an error, fix the named fields from the tool results; do not invent values. Do not say the report exists until the tool result shows its path, then tell the user that path. If the result suggests adding the folder to `.gitignore`, ask the user; do not edit the file yourself.
