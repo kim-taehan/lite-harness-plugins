@@ -41,7 +41,6 @@
 | risene-pet | — | 펫 상태(`state`) | — | — | — |
 | tetris | — | 최고 점수(`best`) | — | — | — |
 | voice-input | 받아쓰기 언어 · 자동 보내기 | — | — | — | — (엔진 · 모델은 플러그인 폴더에 실려 옴) |
-| sonarqube | 서버 주소 · 토큰(`network.setConnection` 으로 앱이 보관) | 계정(`account`) · 마지막 결과(`results`) | — | — | `server/analysis/` 분석 상태 · 결과 |
 | chrome-browser | — | — | — | — | `profile/` 브라우저 프로필 · `output/` 스크린샷 등 |
 - **모든 플러그인이 이 기준을 따릅니다.** 옛 위치에 이미 만든 파일은 지우지 않고 읽기만 하거나 한 번 가져옵니다.
 
