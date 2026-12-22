@@ -73,6 +73,7 @@ Lite Harness 에 화면 · AI 도구 · 언어를 더하는 플러그인을 만�
 | [언어 팩 · 문법 팩 만들기](guides/locale-grammar.md) | 앱 문구를 다른 언어로 바꾸는 언어 팩과, 파일 개요가 새 언어를 읽게 하는 tree-sitter 문법 팩. 데이터를 앱에 올리기만 하는 작은 서비스로 만듭니다. | 20분 · service · host.locale · host.grammars |
 | [언어 서버(LSP) 플러그인 만들기](guides/lsp-plugin.md) | 언어 서버를 실어 파일 보기와 AI 가 그 언어의 오류 · 정의 · 참조 · 설명을 정확하게 얻게 합니다. 서비스의 `host.lsp.register` · `${lspWorkspaceDir}` · 런타임 동봉 · 폐쇄망 설정 · 플랫폼 전용 묶기. | 30분 · service · host.lsp · build.mjs |
 | [서버로 내보내기](guides/publish.md) | 만든 플러그인을 litecode-deploy 서버에 올려 앱의 [플러그인 둘러보기] 에 보이게 합니다. 분류 · 바뀐 것 · `npm run release -- <id>` · 되돌리기 · 내리기 · 버전 규칙. | 10분 · categories.json · litecode-deploy |
+| [litectl 로 내 플러그인 올리기](guides/litectl-publish.md) | 서버 PC 에 들어가지 않고 내 PC 에서 litectl 을 설치해 zip 을 서명해서 직접 올립니다. 설치 · 키 두기 · 환경변수 · 올리기 · 안 될 때. | 10분 · litectl · 서명 키 |
 | [막혔을 때 — 오류 원인 · 해결](guides/troubleshooting.md) | 설치가 거절되거나(`field-unknown` · `service-invalid` …) 패널 호출이 실패할 때(`service-off` · `not-on` · `method-unknown` …) 코드마다 원인과 고치는 법. | 찾아보기 · 오류 코드 |
 
 ## 참고

@@ -1,0 +1,9 @@
+{
+  "id": "litectl-guide",
+  "name": "litectl 안내",
+  "description": "대화에서 litectl 설치 · 상태 확인 · 플러그인 / 데스크톱 설치본 발행을 AI 가 안내하고 확인 뒤 실행해 주는 스킬 플러그인",
+  "details": "설치하면 대화에서 \"litectl 설치 어떻게 해\", \"플러그인 서버에 올려 줘\" 같은 말에 AI 가 사내 배포 서버(dell)에 맞는 명령을 안내하고 실행합니다.\n설치(맥 · 리눅스 한 줄, 윈도우 직접 받기) · 읽기 전용 명령(status · plugins · download) · 플러그인 발행(pack plugin --push) · 데스크톱 설치본 발행(pack desktop --push) · 서버 롤백 · 삭제를 다룹니다.\n설치와 읽기 전용 명령은 부탁하면 바로 실행하지만, 서버로 나가는 발행 · 롤백 · 삭제는 명령을 보여 주고 사용자가 확인한 뒤에만 실행합니다.",
+  "version": "0.1.0",
+  "scope": "app",
+  "skills": ["skills/litectl-guide"]
+}
