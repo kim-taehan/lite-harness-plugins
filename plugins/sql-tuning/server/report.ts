@@ -20,9 +20,16 @@ export interface RunSide { rows: number; checksum: string; ms: number }
 export type ComboResult = 'better' | 'same' | 'worse'
 /** 동적 쿼리 조건 조합 하나의 전후 결과 — compare 세트와 별개로 조합마다 한 줄 */
 export interface Combination { label: string; result: ComboResult; note?: string }
-/** 분리 · 구조(정규화) 검토 — 신호를 보고 제안이 있는지(found) 없는지(none). 항상 채운다 */
-export interface StructureCheck { result: 'found' | 'none'; text: string }
 export interface CompareSet { label: string; binds?: unknown; original: RunSide; candidate: RunSide; partial?: boolean }
+/** 시도한 것 한 줄 — ① 고쳐 쓰기 ② 힌트 ③ 인덱스 ④ 구조(분리 · 합치기 · 정규화). 결과는 칩 하나 + 한 줄 */
+export const TRY_STEPS = ['rewrite', 'hint', 'index', 'structure'] as const
+export const TRY_RESULTS = ['not_applicable', 'no_effect', 'exists', 'proposed', 'improved', 'check'] as const
+export type TryStep = (typeof TRY_STEPS)[number]
+export type TryResult = (typeof TRY_RESULTS)[number]
+export interface Tried { step: TryStep; result: TryResult; note: string }
+
+/** 요약 칸 한 줄의 상한(글자) — 넘으면 자르지 않고 되돌린다. AI 가 문단 덩어리를 쓰지 못하게 */
+export const LINE_MAX = 80
 
 export interface ReportInput {
   verdict: Verdict
@@ -37,15 +44,19 @@ export interface ReportInput {
   original_sql: string
   candidate_sql: string
   diff_note?: string
-  /** 맨 앞 개요 — AI 가 이번 튜닝 대화(원인 · 시도 · 결론)를 정리한 글. 숫자는 아래 절의 도구 결과가 정본 */
-  overview?: { summary: string; sections: { title: string; text: string; code?: string }[] }
+  /** 결론 한 문장 — 결과서 맨 위 */
+  conclusion: string
+  /** 원인 — 한 줄에 한 가지, 3개까지. hold 면 필수 */
+  causes?: string[]
+  /** 시도한 것 — 단계마다 한 줄. structure(분리 · 구조 검토)는 늘 있다 */
+  tried: Tried[]
+  /** 다음에 할 일 — 3개까지 */
+  next?: string[]
   cost?: { before: number; after: number }
   plan?: { what: string; before: PlanSide; after: PlanSide; changed?: boolean }[]
   plan_full?: { before: string; after: string }
   compare: CompareSet[]
   combinations?: Combination[]
-  structure_check: StructureCheck
-  cause?: { title: string; text: string }
   index?: { ddl: string; write_load: { level: Level; note: string }; other_queries: { level: Level; note: string }; effect_verified: boolean; effect_note?: string }
   standard?: { file: string; rules_total?: number }
   rules?: { id: string; text: string; status: RuleStatus; where?: string }[]
@@ -128,6 +139,40 @@ class Check {
     }
     return (items as string[]).map((item) => item.slice(0, MAX_SHORT))
   }
+  /** 요약 칸 한 줄 — 줄바꿈 · 마크다운 없이 LINE_MAX 자 안. 넘으면 자르지 않고 틀렸다고 알린다(백틱 \`이름\` 은 코드 모양으로 쓴다) */
+  line(value: unknown, at: string): string | undefined {
+    if (typeof value !== 'string' || !value.trim()) {
+      this.errors.push(`${at} must be a non-empty string`)
+      return undefined
+    }
+    const text = value.trim()
+    const problems: string[] = []
+    if ([...text].length > LINE_MAX) problems.push(`${[...text].length} characters (at most ${LINE_MAX})`)
+    if (/[\r\n]/.test(text)) problems.push('a line break')
+    if (/\*\*|__|^#{1,6}\s|^[-*+]\s|^\d+[.)]\s|\[[^\]]*\]\([^)]*\)/.test(text)) problems.push('markdown (**bold**, headings, list marks or links)')
+    if (problems.length) {
+      this.errors.push(`${at} has ${problems.join(' and ')} — write one short plain sentence: one thing per line, plain Korean words instead of jargon, each number once, backticks only around names`)
+      return undefined
+    }
+    return text
+  }
+  lines(o: Record<string, unknown>, key: string, required: boolean, max: number): string[] | undefined {
+    const value = o[key]
+    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0 && !required)) {
+      if (required) this.errors.push(`${key} is required (1-${max} short lines)`)
+      return undefined
+    }
+    if (!Array.isArray(value) || value.length === 0) {
+      this.errors.push(`${key} must be ${required ? 'a non-empty' : 'an'} array of short lines`)
+      return undefined
+    }
+    if (value.length > max) {
+      this.errors.push(`${key} has ${value.length} lines (at most ${max}) — keep only the most important`)
+      return undefined
+    }
+    const out = value.map((item, at) => this.line(item, `${key}[${at}]`))
+    return out.every((item): item is string => item !== undefined) ? out : undefined
+  }
   oneOf<T extends string>(o: Record<string, unknown>, key: string, at: string, allowed: readonly T[], required: boolean): T | undefined {
     const value = o[key]
     if (value === undefined || value === null) {
@@ -194,9 +239,21 @@ export function parseReport(args: Record<string, unknown>): Parsed {
     if (label !== undefined && result) combinations.push({ label, result, ...(note && { note }) })
   })
 
-  const structure = c.obj(args, 'structure_check', '', true)
-  const structureResult = structure && c.oneOf(structure, 'result', 'structure_check.', ['found', 'none'], true)
-  const structureText = structure && c.str(structure, 'text', 'structure_check.', true, 1500)
+  const conclusion = c.line(args['conclusion'], 'conclusion')
+  const causes = c.lines(args, 'causes', verdict === 'hold', 3)
+  const next = c.lines(args, 'next', false, 3)
+  const tried: Tried[] = []
+  ;(c.list(args, 'tried', '', true, TRY_STEPS.length) ?? []).forEach((item, at) => {
+    const where = `tried[${at}].`
+    if (!isObj(item)) return void c.errors.push(`tried[${at}] must be an object`)
+    const step = c.oneOf(item, 'step', where, TRY_STEPS, true)
+    const result = c.oneOf(item, 'result', where, TRY_RESULTS, true)
+    const note = c.line(item['note'], `${where}note`)
+    if (step && tried.some((done) => done.step === step)) return void c.errors.push(`tried has ${step} twice — one line per step`)
+    if (step && result && note) tried.push({ step, result, note })
+  })
+  // 분리 · 구조 검토는 답마다 한다(SKILL) — 결과서에도 늘 한 줄
+  if (Array.isArray(args['tried']) && !(args['tried'] as unknown[]).some((item) => isObj(item) && item['step'] === 'structure')) c.errors.push("tried must include the structure step (the split and structure check: 'proposed' with the proposal, or 'not_applicable' with the reason)")
 
   const input: Partial<ReportInput> = {}
   for (const key of ['kind', 'project', 'connection', 'schema', 'diff_note'] as const) {
@@ -232,27 +289,6 @@ export function parseReport(args: Record<string, unknown>): Parsed {
     const before = c.str(full, 'before', 'plan_full.', true, MAX_TEXT)
     const after = c.str(full, 'after', 'plan_full.', true, MAX_TEXT)
     if (before !== undefined && after !== undefined) input.plan_full = { before, after }
-  }
-  const overview = c.obj(args, 'overview', '', false)
-  if (overview) {
-    const summary = c.str(overview, 'summary', 'overview.', true, 1200)
-    const sections: { title: string; text: string; code?: string }[] = []
-    const list = c.list(overview, 'sections', 'overview.', false, 10)
-    list?.forEach((item, at) => {
-      const where = `overview.sections[${at}].`
-      if (!isObj(item)) return void c.errors.push(`overview.sections[${at}] must be an object`)
-      const title = c.str(item, 'title', where, true, 120)
-      const text = c.str(item, 'text', where, true, 2500)
-      const code = c.str(item, 'code', where, false, 6000)
-      if (title !== undefined && text !== undefined) sections.push({ title, text, ...(code && { code }) })
-    })
-    if (summary !== undefined) input.overview = { summary, sections }
-  }
-  const cause = c.obj(args, 'cause', '', false)
-  if (cause) {
-    const title = c.str(cause, 'title', 'cause.', true, 300)
-    const text = c.str(cause, 'text', 'cause.', true, 1500)
-    if (title !== undefined && text !== undefined) input.cause = { title, text }
   }
   const index = c.obj(args, 'index', '', false)
   if (index) {
@@ -293,20 +329,15 @@ export function parseReport(args: Record<string, unknown>): Parsed {
     if (value) input[key] = value
   }
 
-  if (verdict === 'ok' && sets.some((set) => !same(set))) c.errors.push("verdict is 'ok' but a compare set returned different rows or checksum — use 'hold' and fill cause")
+  if (verdict === 'ok' && sets.some((set) => !same(set))) c.errors.push("verdict is 'ok' but a compare set returned different rows or checksum — use 'hold' and say why in causes")
   if (verdict === 'ok' && combinations.some((item) => item.result === 'worse')) c.errors.push("verdict is 'ok' but a condition combination got worse — use 'hold', or change the fix and run it again")
-  if (verdict === 'hold' && !input.cause) c.errors.push("cause is required when verdict is 'hold' (what went wrong, from the tool results)")
   if (c.errors.length) return { ok: false, error: `report input is not valid:\n- ${c.errors.join('\n- ')}\nFill the fields from the tool results (compare, explain, impact_check); do not guess.` }
 
   if (verdict === 'hold' && input.index) {
     delete input.index
     c.notices.push('index was left out because the verdict is hold — no index proposal is made for an unconfirmed rewrite.')
   }
-  if (verdict === 'ok' && input.cause) {
-    delete input.cause
-    c.notices.push("cause was left out because the verdict is 'ok'.")
-  }
-  return { ok: true, input: { verdict: verdict!, target: target!, db: db!, original_sql: original!, candidate_sql: candidate!, compare: sets, ...(combinations.length > 0 && { combinations }), structure_check: { result: structureResult!, text: structureText! }, ...input }, notices: c.notices }
+  return { ok: true, input: { verdict: verdict!, target: target!, db: db!, original_sql: original!, candidate_sql: candidate!, compare: sets, ...(combinations.length > 0 && { combinations }), conclusion: conclusion!, tried, ...(causes && { causes }), ...(next && { next }), ...input }, notices: c.notices }
 }
 
 // ── 지우기 · 이스케이프 ───────────────────────────────────────────────────────
@@ -466,30 +497,44 @@ article{max-width:920px;margin:12px auto 40px;background:var(--sheet);border-rad
 .facts dd small{display:block;color:var(--ink-3);font-size:12px}
 .facts .src{grid-column:1/-1}
 .facts code{font-size:12px}
-.verdict{margin-top:22px;padding:22px 22px 18px;border-radius:12px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);display:grid;gap:12px}
-.verdict .state{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2)}
-.verdict .line{font-size:27px;line-height:1.25;font-weight:700;letter-spacing:-.022em;text-wrap:balance}
-.verdict .line .was{color:var(--ink-3);font-weight:600}
-.verdict .line .arrow{color:var(--ink-3);font-weight:500;margin:0 .12em}
-.verdict .line .now{color:var(--pass)}
-.verdict .line .sep{color:var(--ink-3);font-weight:400;margin:0 .35em}
-.verdict .line .good{color:var(--pass)}
-.verdict .line .stop{color:var(--bad)}
-.verdict .line .mute{color:var(--ink-3);font-weight:600}
-.verdict .next{font-size:13px;color:var(--ink-2);max-width:62ch}
-.readout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:4px;border-top:1px solid var(--rule);padding-top:14px}
-.readout div{display:grid;gap:2px;align-content:start;padding:0 18px;min-width:0}
-.readout div:first-child{padding-left:0}
-.readout div+div{box-shadow:inset 1px 0 0 var(--rule)}
-.readout dt{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3)}
-.readout dd{font-size:19px;font-weight:700;letter-spacing:-.018em;line-height:1.3}
-.readout dd .was{color:var(--ink-3);font-weight:600}
-.readout dd .arrow{color:var(--ink-3);font-weight:500}
-.readout dd small{font-size:12px;font-weight:600;letter-spacing:0;color:var(--ink-2);margin-left:2px}
-.readout dd.bad{color:var(--bad)}
-.readout dd.dim{color:var(--ink-2)}
-.readout .sub{font-size:12px;color:var(--ink-3)}
-.readout .sub.ok{color:var(--pass);font-weight:600}
+.sum{margin-top:22px;padding:18px 20px 16px;border-radius:12px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);display:grid;gap:14px}
+.ruling{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.ruling .chip{position:relative;top:-2px}
+.concl{flex:1 1 320px;font-size:18px;line-height:1.4;font-weight:650;letter-spacing:-.012em;text-wrap:balance;overflow-wrap:anywhere}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--rule);padding-top:12px;margin:0}
+.nums div{display:grid;gap:1px;align-content:start;padding:0 16px;min-width:0}
+.nums div:first-child{padding-left:0}
+.nums div+div{box-shadow:inset 1px 0 0 var(--rule)}
+.nums dt{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3)}
+.nums dd{margin:0;font-size:17px;font-weight:700;letter-spacing:-.015em}
+.nums dd.bad{color:var(--bad)}
+.nums dd small{font-size:12px;font-weight:600;color:var(--ink-2)}
+.nums .was{color:var(--ink-3);font-weight:600}
+.nums .arrow{color:var(--ink-3);font-weight:500}
+.nums .up{color:var(--warn)}
+.nums .sub{font-size:12px;color:var(--ink-3)}
+.nums .sub.ok{color:var(--pass);font-weight:600}
+.nums .sub.warn{color:var(--warn);font-weight:600}
+.nums .sub.bad{color:var(--bad);font-weight:600}
+.blk{margin-top:22px}
+.bh{font-size:14.5px;font-weight:650;margin-bottom:8px}
+.pts{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.pts li{position:relative;padding-left:16px;font-size:13.5px;line-height:1.55;text-wrap:pretty;overflow-wrap:anywhere}
+.pts li::before{content:"";position:absolute;left:3px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--ink-3)}
+.pts.todo li::before{content:"→";background:none;width:auto;height:auto;top:0;left:0;color:var(--probe);font-weight:700}
+.pts code,.tries code,.concl code{font-size:.92em;padding:0 4px;border-radius:4px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule)}
+.tries{list-style:none;padding:0;margin:0;display:grid;border-radius:8px;box-shadow:0 0 0 1px var(--rule);overflow:hidden}
+.tries li{display:grid;grid-template-columns:22px auto auto minmax(0,1fr);align-items:baseline;gap:4px 10px;padding:9px 12px;border-top:1px solid var(--rule);font-size:13px}
+.tries li:first-child{border-top:0}
+.tries .n{color:var(--ink-3);font-weight:600}
+.tries b{font-weight:650;white-space:nowrap}
+.tries .chip{height:20px;font-size:11.5px;justify-self:start}
+.tries .why{color:var(--ink-2);text-wrap:pretty;overflow-wrap:anywhere}
+.chip.tint{background:var(--probe-wash);color:var(--probe)}
+.detail-hd{margin-top:34px;padding-top:12px;border-top:2px solid var(--ink);display:flex;align-items:baseline;gap:10px}
+.detail-hd span{font-size:14.5px;font-weight:700}
+.detail-hd small{font-size:12px;color:var(--ink-3)}
+.detail-hd+.sec{border-top:0;margin-top:6px;padding-top:12px}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px;font-size:11.5px;font-weight:600;color:var(--ink-3);margin-bottom:6px;align-items:center}
 .cols span{display:flex;align-items:center;gap:8px;letter-spacing:.06em}
 .diff{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font:12px/1.6 var(--mono);border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px var(--rule)}
@@ -522,12 +567,14 @@ article{max-width:920px;margin:12px auto 40px;background:var(--sheet);border-rad
 .plan .row.hot .op.b{background:var(--bad-wash)}
 .plan .row.hot .op.a{background:var(--pass-wash)}
 .plan .op.b.same,.plan .op.a.same{color:var(--ink-2)}
+.plan.flat .row.hot .op.b,.plan.flat .row.hot .op.a{background:var(--well)}
+.plan.flat.worse .row.hot .op.a{background:var(--warn-wash)}
 details.full{margin-top:10px}
 details.full summary{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 4px;color:var(--probe);font-size:12.5px;font-weight:500;cursor:pointer;border-radius:6px;list-style:none}
 details.full summary::-webkit-details-marker{display:none}
 details.full summary::before{content:"";width:6px;height:6px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);margin-right:4px}
 details.full[open] summary::before{transform:rotate(45deg)}
-details.full .pair{margin-top:8px}
+details.full .pair{margin-top:8px;grid-template-columns:minmax(0,1fr);gap:10px}
 pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);font:11.5px/1.6 var(--mono);color:var(--ink-2);overflow-x:auto;white-space:pre}
 .pairlbl{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3);margin-bottom:4px}
 .cmp{width:100%;border-collapse:separate;border-spacing:0;border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px var(--rule);font-size:12.5px}
@@ -548,15 +595,6 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
 .cmp td small{display:block;font-size:11.5px;color:var(--ink-3);font-weight:500}
 .rowsdiff{color:var(--bad);font-weight:700}
 .cmp-foot{margin-top:8px;font-size:12px;color:var(--ink-3);display:flex;gap:4px 16px;flex-wrap:wrap}
-.ov .lead{font-size:14.5px;line-height:1.7;color:var(--ink);margin:2px 0 14px;text-wrap:pretty}
-.ovs{margin-top:14px;display:grid;gap:6px}
-.ovs h3{font-size:13.5px;font-weight:650;letter-spacing:-.005em;color:var(--ink)}
-.ovs p{font-size:13px;line-height:1.75;color:var(--ink-2);text-wrap:pretty}
-.ovs code{font:12px/1.5 var(--mono);background:var(--well);box-shadow:inset 0 0 0 1px var(--rule);border-radius:5px;padding:1px 5px;color:var(--ink)}
-.ovs pre.raw{margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere}
-.cause{margin-top:12px;padding:12px 14px;border-radius:8px;background:var(--bad-wash);display:grid;gap:4px;font-size:12.5px}
-.cause b{color:var(--bad);font-size:13.5px;font-weight:650}
-.cause p{color:var(--ink)}
 .ddl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule)}
 .ddl code{flex:1 1 300px;min-width:0;font-size:12px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
 .impact{margin-top:10px;display:grid;border-radius:8px;box-shadow:0 0 0 1px var(--rule);overflow:hidden}
@@ -583,11 +621,13 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
 @media screen and (max-width:720px){
   article{padding:22px 16px 20px;border-radius:0;margin:8px 0 24px}
   .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .verdict{padding:16px 14px 14px}
-  .verdict .line{font-size:22px}
-  .readout{grid-template-columns:1fr;gap:12px}
-  .readout div{padding:0}
-  .readout div+div{box-shadow:none;border-top:1px solid var(--rule);padding-top:12px}
+  .sum{padding:14px}
+  .concl{font-size:16.5px}
+  .nums{grid-template-columns:1fr;gap:10px}
+  .nums div{padding:0}
+  .nums div+div{box-shadow:none;border-top:1px solid var(--rule);padding-top:10px}
+  .tries li{grid-template-columns:22px auto minmax(0,1fr)}
+  .tries .why{grid-column:2/-1}
   .cols{display:none}
   .diff,.diff tbody,.diff tr,.diff td{display:block}
   .diff tr{display:grid;grid-template-columns:30px minmax(0,1fr)}
@@ -627,8 +667,9 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
   article{max-width:none;margin:0;padding:0;border-radius:0;box-shadow:none}
   .sec{break-inside:avoid;padding-top:18px;margin-top:18px}
   .sec.long{break-inside:auto}
-  .verdict,.diff tr,.plan .row,.cmp tr,.rules .r,.impact .r,.cause{break-inside:avoid}
-  .verdict .line{font-size:24px}
+  .sum,.blk,.tries li,.diff tr,.plan .row,.cmp tr,.rules .r,.impact .r{break-inside:avoid}
+  .concl{font-size:16px}
+  .pts li{font-size:12.5px}
   .diff{font-size:10.5px}
   .diff td.n{width:24px}
   details.full summary{display:none}
@@ -644,14 +685,11 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
 
 const fmt = (n: number): string => n.toLocaleString('en-US')
 const pct = (from: number, to: number): number => (from === 0 ? 0 : Math.round(((from - to) / from) * 100))
-const median = (values: number[]): number => {
-  const sorted = [...values].sort((x, y) => x - y)
-  const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2)
-}
 const pad = (value: number): string => String(value).padStart(2, '0')
 const DB_LABEL = { oracle: 'Oracle' } as const
 const LEVEL: Record<Level, [string, string]> = { low: ['낮음', 'ok'], medium: ['보통', 'warn'], high: ['높음', 'bad'], unknown: ['확인 못 함', 'off'] }
+const STEP: Record<TryStep, [string, string]> = { rewrite: ['①', 'SQL 고쳐 쓰기'], hint: ['②', '힌트'], index: ['③', '인덱스'], structure: ['④', '구조'] }
+const TRY: Record<TryResult, [string, string]> = { not_applicable: ['해당 없음', 'off'], no_effect: ['효과 없음', 'off'], exists: ['이미 있음', 'off'], proposed: ['제안', 'tint'], improved: ['개선됨', 'ok'], check: ['확인 필요', 'warn'] }
 const RULE: Record<RuleStatus, [string, string]> = { applied: ['적용', 'ok'], already: ['이미 지킴', 'off'], failed: ['적용했으나 결과가 달라짐', 'bad'], not_fixed: ['해당하나 고치지 않음', 'warn'] }
 
 /** 파일 이름과 시각에 쓰는 YYYYMMDD-HHMMSS (이 PC 의 시각) */
@@ -670,8 +708,6 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const ok = input.verdict === 'ok'
   const dbName = DB_LABEL[input.db]
   const differing = input.compare.filter((set) => !same(set))
-  const t0 = median(input.compare.map((set) => set.original.ms))
-  const t1 = median(input.compare.map((set) => set.candidate.ms))
   const sameCount = input.compare.length - differing.length
 
   const head = `<header class="head">
@@ -685,45 +721,39 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     </dl>
   </header>`
 
-  const speed = t1 <= t0 ? `${pct(t0, t1)}% 빨라짐` : `${pct(t1, t0)}% 느려짐`
-  const costCell = input.cost
-    ? ok
-      ? `<div><dt>비용 변화</dt><dd>${input.cost.after <= input.cost.before ? '−' : '+'}${Math.abs(pct(input.cost.before, input.cost.after))}<small>%</small></dd><span class="sub">실행계획 예상값</span></div>`
-      : `<div><dt>비용 (예상)</dt><dd class="dim"><span class="was">${fmt(input.cost.before)}</span> <span class="arrow">→</span> ${fmt(input.cost.after)}</dd><span class="sub">참고 — 개선으로 세지 않음</span></div>`
-    : '<div><dt>비용 (예상)</dt><dd class="dim">-</dd><span class="sub">확인 못 함 — 실행계획 비용이 없습니다</span></div>'
-  const line = ok
-    ? `${input.cost ? `<span class="was">비용 ${fmt(input.cost.before)}</span><span class="arrow">→</span><span class="now">${fmt(input.cost.after)}</span>` : `<span class="was">시간 ${fmt(t0)}</span><span class="arrow">→</span><span class="now">${fmt(t1)}ms</span>`}<span class="sep">·</span><span class="good">결과 동일 확인</span>`
-    : `<span class="stop">적용 보류</span><span class="sep">·</span><span class="mute">${differing.length ? '결과가 달라졌습니다' : clean(input.cause?.title ?? '')}</span>`
-  const next = ok
-    ? '코드에는 아직 반영하지 않았습니다. 고친 SQL 을 코드에 옮긴 뒤 테스트로 확인하세요.'
-    : differing.length
-      ? '고친 SQL 을 그대로 쓰면 조회 결과가 달라집니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 코드에 반영하지 마세요.'
-      : '이 고친 SQL 은 적용을 권하지 않습니다. 비용 · 시간은 참고로만 적었고 개선으로 세지 않았습니다. 이유는 아래 원인 상자에 있습니다.'
-  const cells = ok
-    ? `<div><dt>실측 시간 (중앙값)</dt><dd><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub ${t1 <= t0 ? 'ok' : ''}">${speed}</span></div>
-    <div><dt>결과 일치</dt><dd>${sameCount} / ${input.compare.length}<small>바인드</small></dd><span class="sub ok">행 수 · 체크섬 모두 같음</span></div>
-    ${costCell}`
-    : `<div><dt>결과 일치</dt><dd class="${differing.length ? 'bad' : ''}">${sameCount} / ${input.compare.length}<small>바인드</small></dd><span class="sub">${differing.length ? `${differing.length}개에서 행 수 · 체크섬이 다름` : '행 수 · 체크섬은 모두 같음'}</span></div>
-    <div><dt>실측 시간 (중앙값)</dt><dd class="dim"><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)}<small>ms</small></dd><span class="sub">참고 — 개선으로 세지 않음</span></div>
-    ${costCell}`
-  /** 글 한 덩어리 → 문단 · `코드` — 빈 줄로 문단을 나누고 백틱 안은 코드 모양으로(이스케이프한 뒤에 바꾼다) */
-  const prose = (text: string): string =>
-    clean(text)
-      .split(/\n{2,}/)
-      .map((para) => `<p>${para.trim().replace(/\n/g, '<br>').replace(/`([^`]+)`/g, '<code>$1</code>')}</p>`)
-      .join('')
-  const overviewSec = input.overview
-    ? `<section class="sec ov" aria-labelledby="s0"><div class="h"><h2 id="s0">개요</h2><span class="meta">AI 가 이번 튜닝을 정리한 글 · 숫자는 아래 절의 도구 결과가 기준</span></div>
-    <p class="lead">${clean(input.overview.summary)}</p>
-    ${input.overview.sections.map((part) => `<div class="ovs"><h3>${clean(part.title)}</h3>${prose(part.text)}${part.code ? `<pre class="raw">${clean(part.code)}</pre>` : ''}</div>`).join('')}
+  // 맨 위 숫자 — 실측 시간은 compare 표에 실제로 있는 한 줄을 그대로 쓴다(여러 세트의 중앙값은 표 어디에도 없는 숫자라 쓰지 않는다).
+  // 대표 세트: 행 수 상한에 걸리지 않은 세트 중 원래 SQL 이 가장 느렸던 것(느림이 드러난 곳). 모두 걸렸으면 전체에서 가장 느린 것
+  const uncapped = input.compare.filter((set) => !set.partial)
+  const pick = (uncapped.length ? uncapped : input.compare).reduce<CompareSet | undefined>((slow, set) => (!slow || set.original.ms > slow.original.ms ? set : slow), undefined)
+  const timeCell = (() => {
+    if (!pick) return '<div><dt>실측 시간</dt><dd>-</dd><span class="sub">compare 결과가 없습니다</span></div>'
+    const [t0, t1] = [pick.original.ms, pick.candidate.ms]
+    const change = t0 === 0 ? 0 : (t1 - t0) / t0
+    const sub = Math.abs(change) < 0.05 ? '차이 없음(5% 안)' : `${Math.round(Math.abs(change) * 100)}% ${change < 0 ? '빨라짐' : '느려짐'}`
+    const tone = Math.abs(change) < 0.05 ? '' : change < 0 ? (ok ? 'ok' : '') : 'warn'
+    return `<div><dt>실측 시간</dt><dd><span class="was">${fmt(t0)}</span> <span class="arrow">→</span> ${fmt(t1)} <small>ms</small></dd><span class="sub ${tone}">바인드 ${input.compare.indexOf(pick) + 1} 기준 · ${sub}</span></div>`
+  })()
+  const costCell = (() => {
+    if (!input.cost) return '<div><dt>비용 (예상)</dt><dd>-</dd><span class="sub">실행계획 비용이 없습니다</span></div>'
+    const { before, after } = input.cost
+    const [cls, sub, tone] = after < before ? ['', `${pct(before, after)}% 줄어듦`, 'ok'] : after > before ? ['up', '오히려 늘어남', 'warn'] : ['', '같음', '']
+    return `<div><dt>비용 (예상)</dt><dd><span class="was">${fmt(before)}</span> <span class="arrow">→</span> <span class="${cls}">${fmt(after)}</span></dd><span class="sub ${tone}">${sub}</span></div>`
+  })()
+  const resultCell = `<div><dt>결과 일치</dt><dd class="${differing.length ? 'bad' : ''}">${sameCount} / ${input.compare.length} <small>바인드</small></dd><span class="sub ${differing.length ? 'bad' : 'ok'}">${differing.length ? `${differing.length}개에서 행 수 · 체크섬이 다름` : '행 수 · 체크섬 모두 같음'}</span></div>`
+  /** 요약 한 줄 — 이스케이프한 뒤 `이름` 만 코드 모양으로 */
+  const inline = (text: string): string => clean(text).replace(/`([^`]+)`/g, '<code>$1</code>')
+  const summary = `<section class="sum" aria-label="결론">
+    <div class="ruling">${ok ? '<span class="chip ok">개선 성공</span>' : '<span class="chip warn">적용 보류</span>'}<p class="concl">${inline(input.conclusion)}</p></div>
+    <dl class="nums">${resultCell}${timeCell}${costCell}</dl>
   </section>`
-    : ''
-  const verdict = `<section class="verdict" aria-label="한 줄 결론">
-    <div class="state">${ok ? '<span class="chip ok">개선 성공</span>' : '<span class="chip bad">적용 보류</span>'}<span>${ok ? (input.index ? '인덱스는 만들지 않았고, 제안만 합니다' : '인덱스는 만들지 않았고, SQL 만 고쳤습니다') : '원래 SQL 은 그대로 둡니다'}</span></div>
-    <p class="line">${line}</p>
-    <p class="next">${next}</p>
-    <dl class="readout">${cells}</dl>
-  </section>`
+  const points = (id: string, title: string, items: string[] | undefined, cls = ''): string =>
+    items?.length ? `<section class="blk" aria-labelledby="${id}"><h2 class="bh" id="${id}">${title}</h2><ul class="pts ${cls}">${items.map((item) => `<li>${inline(item)}</li>`).join('')}</ul></section>` : ''
+  const tried = [...input.tried].sort((x, y) => TRY_STEPS.indexOf(x.step) - TRY_STEPS.indexOf(y.step))
+  const triedSec = `<section class="blk" aria-labelledby="b-try"><h2 class="bh" id="b-try">시도한 것</h2><ol class="tries">${tried
+    .map((item) => `<li><span class="n">${STEP[item.step][0]}</span><b>${STEP[item.step][1]}</b><span class="chip ${TRY[item.result][1]}">${TRY[item.result][0]}</span><span class="why">${inline(item.note)}</span></li>`)
+    .join('')}</ol></section>`
+  const top = `${summary}${points('b-why', '원인', input.causes)}${triedSec}${points('b-next', '다음에 할 일', input.next, 'todo')}
+  <div class="detail-hd"><span>상세</span><small>아래는 도구가 낸 원자료입니다</small></div>`
 
   const rows = diffLines(scrub(input.original_sql, hide), scrub(input.candidate_sql, hide))
   const changed = rows.filter((row) => row.kind !== 'same').length
@@ -735,8 +765,8 @@ export function renderReport(input: ReportInput, context: RenderContext): string
       return `<tr class="${row.kind}">${left}<td class="g"></td>${right}</tr>`
     })
     .join('')
-  const diff = `<section class="sec long" aria-labelledby="s3"><div class="h"><h2 id="s3"><span class="no">03</span>고쳐 쓴 SQL</h2><span class="meta">${ok ? '' : '<span class="chip bad">적용 보류</span> '}${changed ? `바뀐 곳 ${changed}줄 (색 · +/− 표시)` : '바뀐 곳 없음'}</span></div>
-    <div class="cols"><span>원래 <span class="chip off">전</span></span><span>고친 SQL <span class="chip ${ok ? 'ok' : 'bad'}">후</span></span></div>
+  const diff = `<section class="sec long" aria-labelledby="s3"><div class="h"><h2 id="s3"><span class="no">01</span>고쳐 쓴 SQL</h2><span class="meta">${ok ? '' : '<span class="chip warn">적용 보류</span> '}${changed ? `바뀐 곳 ${changed}줄 (색 · +/− 표시)` : '바뀐 곳 없음'}</span></div>
+    <div class="cols"><span>원래 <span class="chip off">전</span></span><span>고친 SQL <span class="chip ${ok ? 'ok' : 'warn'}">후</span></span></div>
     <table class="diff" aria-label="원래 SQL 과 고친 SQL 비교"><colgroup><col style="width:30px"><col style="width:16px"><col><col style="width:10px"><col style="width:30px"><col style="width:16px"><col></colgroup><tbody>${diffBody}</tbody></table>
     ${input.diff_note ? `<p class="note">${clean(input.diff_note)}</p>` : ''}</section>`
 
@@ -749,11 +779,14 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     })
     .join('')
   const hotCount = plan.filter((item) => item.changed ?? (item.before.op !== item.after.op || item.before.detail !== item.after.detail)).length
-  const planTable = plan.length ? `<div class="plan" role="table" aria-label="실행계획 핵심 줄 비교"><div class="row hd" role="row"><div>무엇을</div><div>전</div><div>후</div></div>${planRows}</div>` : ''
+  // 전후 색 — 실제로 좋아졌을 때(비용이 줄었을 때, 비용이 없으면 ok 일 때)만 전=빨강 · 후=초록. 늘었으면 후를 주의색, 아니면 둘 다 중립
+  const improved = input.cost ? input.cost.after < input.cost.before : ok
+  const tone = improved ? '' : input.cost && input.cost.after > input.cost.before ? 'flat worse' : 'flat'
+  const planTable = plan.length ? `<div class="plan ${tone}" role="table" aria-label="실행계획 핵심 줄 비교"><div class="row hd" role="row"><div>무엇을</div><div>전</div><div>후</div></div>${planRows}</div>` : ''
   const full = input.plan_full
     ? `<details class="full" open><summary>전체 실행계획</summary><div class="pair"><div><div class="pairlbl">전</div><pre class="raw">${clean(input.plan_full.before)}</pre></div><div><div class="pairlbl">후</div><pre class="raw">${clean(input.plan_full.after)}</pre></div></div></details>`
     : ''
-  const planSec = `<section class="sec" aria-labelledby="s4"><div class="h"><h2 id="s4"><span class="no">04</span>실행계획 전후</h2><span class="meta">${plan.length ? `핵심 ${hotCount}곳이 달라짐 · ` : ''}실행하지 않고 계획만 본 값(explain)</span></div>
+  const planSec = `<section class="sec" aria-labelledby="s4"><div class="h"><h2 id="s4"><span class="no">02</span>실행계획 전후</h2><span class="meta">${plan.length ? `핵심 ${hotCount}곳이 달라짐 · ` : ''}실행하지 않고 계획만 본 값(explain)</span></div>
     ${planTable}${full}${plan.length || full ? '' : '<div class="empty"><b>실행계획을 넣지 않았습니다</b><p>explain 결과가 이 결과서에 없습니다.</p></div>'}</section>`
 
   const cmpRows = input.compare
@@ -768,37 +801,33 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     })
     .join('')
   const partial = input.compare.some((set) => set.partial)
-  const cause = input.cause ? `<div class="cause" role="alert"><b>${clean(input.cause.title)}</b><p>${clean(input.cause.text)}</p></div>` : ''
   const comboLabel: Record<ComboResult, string> = { better: '<span class="chip ok">좋아짐</span>', same: '<span class="chip off">같음</span>', worse: '<span class="chip bad">나빠짐</span>' }
   const comboTable = input.combinations?.length
     ? `<table class="cmp"><thead><tr class="g"><th class="set" style="text-align:left">조건 조합</th><th>전후</th><th style="text-align:left">비고</th></tr></thead><tbody>${input.combinations.map((item) => `<tr class="${item.result === 'worse' ? 'differ' : ''}"><td class="set"><b>${clean(item.label)}</b></td><td class="v">${comboLabel[item.result]}</td><td>${item.note ? clean(item.note) : ''}</td></tr>`).join('')}</tbody></table>`
     : ''
-  const cmp = `<section class="sec long" aria-labelledby="s5"><div class="h"><h2 id="s5"><span class="no">05</span>결과 동일 확인</h2><span class="meta">바인드 값 ${input.compare.length}개로 원래 · 고친 SQL 을 실제로 실행 (compare)</span></div>
+  const cmp = `<section class="sec long" aria-labelledby="s5"><div class="h"><h2 id="s5"><span class="no">03</span>결과 동일 확인</h2><span class="meta">바인드 값 ${input.compare.length}개로 원래 · 고친 SQL 을 실제로 실행 (compare)</span></div>
     ${comboTable}<table class="cmp"><thead><tr class="g"><th class="set" rowspan="2" style="text-align:left">바인드 값</th><th colspan="3">원래</th><th colspan="3" class="sep">고친 SQL</th><th rowspan="2" class="sep">결과</th></tr>
       <tr class="s"><th>행 수</th><th>체크섬</th><th>시간</th><th class="sep">행 수</th><th>체크섬</th><th>시간</th></tr></thead><tbody>${cmpRows}</tbody></table>
-    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간만 기록합니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p>${cause}</section>`
+    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간만 기록합니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p></section>`
 
   const indexSec = (): string => {
     const i = input.index
     if (!i) {
       const why = ok ? 'SQL 을 고치는 것만으로 충분했습니다. 인덱스 변경은 제안하지 않습니다.' : 'SQL 의 결과가 아직 확정되지 않았습니다. 고친 SQL 이 정해진 뒤에 인덱스를 다시 살펴봅니다.'
-      return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">06</span>인덱스 제안</h2><span class="meta">제안만 — 실행하지 않음</span></div>
+      return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">04</span>인덱스 제안</h2><span class="meta">제안만 — 실행하지 않음</span></div>
     <div class="empty"><b>이번에는 제안이 없습니다</b><p>${why}</p></div></section>`
     }
     const row = (name: string, level: Level, note: string): string => `<div class="r"><div class="k">${name}<span class="chip ${LEVEL[level][1]}">${LEVEL[level][0]}</span></div><p class="t">${clean(note)}</p></div>`
     const effect = i.effect_verified
       ? `<div class="r"><div class="k">예상 효과<span class="chip ok">확인함</span></div><p class="t">${clean(i.effect_note ?? '')}</p></div>`
       : `<div class="r"><div class="k">예상 효과<span class="chip off">확인 못 함</span></div><p class="t">${clean(i.effect_note ?? '만들기 전이라 실행계획으로 효과를 확인하지 못했습니다.')}</p></div>`
-    return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">06</span>인덱스 제안</h2><span class="meta">영향 확인(impact_check)까지 한 결과</span></div>
+    return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">04</span>인덱스 제안</h2><span class="meta">영향 확인(impact_check)까지 한 결과</span></div>
     <div class="ddl"><span class="chip warn">제안만 · 실행하지 않음</span><code>${clean(i.ddl)}</code></div>
     <div class="impact">${row('쓰기 부하', i.write_load.level, i.write_load.note)}${row('기존 쿼리 영향', i.other_queries.level, i.other_queries.note)}${effect}</div></section>`
   }
 
-  const structureSec = `<section class="sec" aria-labelledby="s7"><div class="h"><h2 id="s7"><span class="no">07</span>분리 · 구조 검토</h2><span class="meta">SQL 분리 · 합치기, 테이블 구조(정규화) — 제안만, 실행하지 않음</span></div>
-    <div class="${input.structure_check.result === 'found' ? 'cause' : 'empty'}"><b>${input.structure_check.result === 'found' ? '검토 결과 — 제안 있음' : '검토 결과 — 해당 없음'}</b><p>${clean(input.structure_check.text)}</p></div></section>`
-
   const rulesSec = (): string => {
-    const head8 = '<section class="sec" aria-labelledby="s8"><div class="h"><h2 id="s8"><span class="no">08</span>근거 — 적용한 사내 표준</h2>'
+    const head8 = '<section class="sec" aria-labelledby="s8"><div class="h"><h2 id="s8"><span class="no">05</span>근거 — 적용한 사내 표준</h2>'
     if (!input.standard) {
       return `${head8}<span class="meta">표준 판정 없음</span></div>
     <div class="empty"><b>표준 판정 없음</b><p>이 프로젝트에 사내 SQL 표준이 설치되어 있지 않아 규칙 번호로 근거를 달지 않았습니다.</p></div></section>`
@@ -823,7 +852,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   ]
   const li = (text: string, html = false): string => `<li>${html ? text : clean(text)}</li>`
   const unknown = [li('고친 SQL 을 코드에 옮긴 뒤의 동작(코드는 바꾸지 않았습니다)'), ...(input.index ? [li('인덱스를 만든 뒤의 실행계획과 쓰기 속도(제안만 했고 실행하지 않았습니다)')] : []), ...(input.unknown ?? []).map((text) => li(text))]
-  const limitSec = `<section class="sec" aria-labelledby="s9"><div class="h"><h2 id="s9"><span class="no">09</span>한계와 확인하지 못한 것</h2></div>
+  const limitSec = `<section class="sec" aria-labelledby="s9"><div class="h"><h2 id="s9"><span class="no">06</span>한계와 확인하지 못한 것</h2></div>
     <div class="two"><div><h3>한계</h3><ul>${limits.map((text) => li(text, true)).join('')}${(input.limits ?? []).map((text) => li(text)).join('')}${(input.estimates ?? []).map((text) => `<li><span class="chip warn">추정</span> ${clean(text)}</li>`).join('')}</ul></div>
     <div><h3>확인하지 못한 것</h3><ul>${unknown.join('')}</ul></div></div></section>`
 
@@ -836,7 +865,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
 <style>${STYLE}</style>
 </head>
 <body>
-<article aria-label="SQL 튜닝 최종 결과서 — ${clean(input.target)}">${head}${overviewSec}${verdict}${diff}${planSec}${cmp}${indexSec()}${structureSec}${rulesSec()}${limitSec}
+<article aria-label="SQL 튜닝 최종 결과서 — ${clean(input.target)}">${head}${top}${diff}${planSec}${cmp}${indexSec()}${rulesSec()}${limitSec}
 <footer class="foot"><span>AI 는 DB 와 프로젝트 소스를 바꾸지 않았습니다. 조회만 했습니다.</span><span>비밀번호 · 접속 정보와 데이터 행은 이 문서에 들어 있지 않습니다. 인쇄하면 PDF 결과서입니다.</span></footer></article>
 </body>
 </html>
@@ -864,7 +893,9 @@ export interface ReportMeta {
   verdict: Verdict
   cost?: { before: number; after: number }
   compare: { sets: number; same: number; partial: number }
-  cause?: { title: string; text: string }
+  /** 결론 한 문장 — 패널 목록의 보류 이유 줄. 0.16 까지의 meta 는 대신 cause{title,text} 를 가진다(패널이 둘 다 읽는다) */
+  conclusion: string
+  causes?: string[]
   index_proposed: boolean
   file: 'index.html'
 }
@@ -885,7 +916,8 @@ export function buildMeta(input: ReportInput, id: string, at: Date, hide: string
     verdict: input.verdict,
     ...(input.cost && { cost: input.cost }),
     compare: { sets: input.compare.length, same: input.compare.filter(same).length, partial: input.compare.filter((set) => set.partial === true).length },
-    ...(input.cause && { cause: { title: clean(input.cause.title, 160), text: clean(input.cause.text, 300) } }),
+    conclusion: clean(input.conclusion, 160),
+    ...(input.causes?.length && { causes: input.causes.map((text) => clean(text, 160)) }),
     index_proposed: input.index !== undefined,
     file: 'index.html',
   }

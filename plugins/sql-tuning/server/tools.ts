@@ -2,7 +2,7 @@
 // 실제 데이터 행은 query 만 돌려준다(승인은 엔진 권한 규칙이 매번 묻는다 — README)
 
 import { bindsFor, checkReadOnly } from './guard.ts'
-import { buildMeta, gitignoreHint, hiddenValues, parseReport, removeReport, renderReport, writeReport } from './report.ts'
+import { buildMeta, gitignoreHint, hiddenValues, LINE_MAX, parseReport, removeReport, renderReport, writeReport } from './report.ts'
 import type { Adapter, Binds, CapturedSql, ImpactInfo, Plan, PlanStep, RunStats, TableInfo, TopBy, TopQuery } from './types.ts'
 
 export interface ToolResult {
@@ -55,10 +55,12 @@ const RUN_SIDE = {
 const PLAN_SIDE = { type: 'object', properties: { op: { type: 'string', description: 'Plan operation as printed, e.g. TABLE ACCESS FULL ORDERS.' }, detail: { type: 'string', description: 'Rows and cost as printed, e.g. "1,800,000 rows, cost 3,940".' } }, required: ['op'] }
 const LEVEL_NOTE = (what: string) => ({ type: 'object', description: what, properties: { level: { type: 'string', enum: ['low', 'medium', 'high', 'unknown'] }, note: { type: 'string', description: 'Numbers from impact_check only.' } }, required: ['level', 'note'] })
 
+const LINE = (what: string) => ({ type: 'string', maxLength: LINE_MAX, description: `${what} One plain sentence, at most ${LINE_MAX} characters, no line break, no markdown.` })
+
 const REPORT_SCHEMA = {
   type: 'object',
   properties: {
-    verdict: { type: 'string', enum: ['ok', 'hold'], description: "'ok' = rewrite improved and every compare set returned the same result. 'hold' = do not apply (results differ, or not an improvement); cause is then required." },
+    verdict: { type: 'string', enum: ['ok', 'hold'], description: "'ok' = rewrite improved and every compare set returned the same result. 'hold' = do not apply (results differ, or not an improvement); causes are then required." },
     target: { type: 'string', description: 'What was tuned, e.g. OrderMapper.selectRecentOrders.' },
     kind: { type: 'string', description: 'e.g. "MyBatis mapper", "JPA @Query", "SQL".' },
     project: { type: 'string' },
@@ -67,27 +69,24 @@ const REPORT_SCHEMA = {
     source: { type: 'object', description: 'Where the SQL came from, project-relative.', properties: { file: { type: 'string' }, line: { type: 'number' } }, required: ['file'] },
     original_sql: { type: 'string', description: 'The original SQL, exactly as tuned. The report shows it; the server builds the line diff.' },
     candidate_sql: { type: 'string', description: 'The rewritten (or hinted) SQL. Use bind variables, not literals with personal data — SQL text is shown as is.' },
-    overview: {
-      type: 'object',
-      description: 'Shown first in the report. Your own account of this tuning for a reader who was not in the conversation — the same content as your answer: a short summary, then sections such as Cause (with the plan excerpt as code), ① SQL rewrite (works / not enough / not applicable and why), ② Hint, ③ Index, ④ Other. Numbers must match the tool results below; label estimates.',
-      properties: {
-        summary: { type: 'string', description: '2-4 sentences: what was asked, why it was slow, what you changed, the result.' },
-        sections: {
-          type: 'array',
-          maxItems: 10,
-          items: {
-            type: 'object',
-            properties: {
-              title: { type: 'string', description: 'For example "원인", "① SQL 리라이트 — 등가성 확인됨", "③ 인덱스 (제안)".' },
-              text: { type: 'string', description: 'Paragraphs separated by a blank line; `backticks` mark code inside text.' },
-              code: { type: 'string', description: 'Optional code block, for example the plan lines that show the cause.' },
-            },
-            required: ['title', 'text'],
-          },
+    conclusion: LINE('Shown first, beside the verdict: the result in one sentence, e.g. "SQL 문제가 아니라 데이터 분포 문제라, SQL 을 고쳐서는 빨라지지 않습니다."'),
+    causes: { type: 'array', maxItems: 3, items: LINE('One cause per line.'), description: "Why it was slow (or why the candidate is held), one thing per line, at most 3. Required when verdict is 'hold' — then include what went wrong and what you could not check." },
+    tried: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 4,
+      description: 'One line per method you looked at: ① rewrite ② hint ③ index ④ structure (split, merge, normalizing — the split and structure check of your answer; always include it). Each step at most once.',
+      items: {
+        type: 'object',
+        properties: {
+          step: { type: 'string', enum: ['rewrite', 'hint', 'index', 'structure'] },
+          result: { type: 'string', enum: ['not_applicable', 'no_effect', 'exists', 'proposed', 'improved', 'check'], description: 'not_applicable = does not fit this query; no_effect = tried, no gain; exists = already in place; proposed = proposal only (index, structure); improved = measured gain; check = needs a check you could not do.' },
+          note: LINE('Why, with the one number that shows it.'),
         },
+        required: ['step', 'result', 'note'],
       },
-      required: ['summary'],
     },
+    next: { type: 'array', maxItems: 3, items: LINE('One action per line.'), description: 'What the user should do next, at most 3 lines. Omit when there is nothing to do.' },
     diff_note: { type: 'string', description: 'One or two sentences: what changed and why it is the same condition.' },
     cost: { type: 'object', description: 'Estimated plan cost from explain (reference only).', properties: { before: { type: 'number' }, after: { type: 'number' } }, required: ['before', 'after'] },
     plan: { type: 'array', description: 'Key plan lines before/after from explain.', items: { type: 'object', properties: { what: { type: 'string', description: 'e.g. "how orders is read"' }, before: PLAN_SIDE, after: PLAN_SIDE, changed: { type: 'boolean', description: 'Default: true when before and after differ.' } }, required: ['what', 'before', 'after'] } },
@@ -97,18 +96,11 @@ const REPORT_SCHEMA = {
       description: 'One item per compare bind set (at most 20 — with several condition combinations keep the sets you ran per combination small), copied from the compare result. No data rows. String bind values are shown only by length in the report; do not put personal data in label.',
       items: { type: 'object', properties: { label: { type: 'string', description: 'Short description of the set, e.g. "last 7 days, paid".' }, binds: { description: 'The bind values you passed to compare (array or object).', anyOf: [{ type: 'array' }, { type: 'object' }] }, original: RUN_SIDE, candidate: RUN_SIDE, partial: { type: 'boolean', description: 'True when compare stopped at the row cap.' } }, required: ['label', 'original', 'candidate'] },
     },
-    structure_check: {
-      type: 'object',
-      description: 'Always fill. The split and structure check from your answer: result "found" with the split, merge or structure (normalizing, denormalizing, partitioning) proposal, or "none" with the one-line reason. Proposal only — nothing was changed.',
-      properties: { result: { type: 'string', enum: ['found', 'none'] }, text: { type: 'string' } },
-      required: ['result', 'text'],
-    },
     combinations: {
       type: 'array',
       description: 'Dynamic SQL only: one item per condition combination you checked, with how the fix did on it. Any "worse" means verdict must be hold.',
       items: { type: 'object', properties: { label: { type: 'string', description: 'The combination, e.g. "all conditions" or "date only".' }, result: { type: 'string', enum: ['better', 'same', 'worse'] }, note: { type: 'string' } }, required: ['label', 'result'] },
     },
-    cause: { type: 'object', description: "Required when verdict is 'hold': what went wrong, from tool results. Say what you could not check.", properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'] },
     index: {
       type: 'object',
       description: "Index proposal (verdict 'ok' only). Proposal only — nothing was created.",
@@ -121,7 +113,7 @@ const REPORT_SCHEMA = {
     unknown: { type: 'array', items: { type: 'string' }, description: 'What you could not check.' },
     estimates: { type: 'array', items: { type: 'string' }, description: 'Anything you estimated instead of measuring, with the reason. Shown with an "estimate" label.' },
   },
-  required: ['verdict', 'target', 'db', 'original_sql', 'candidate_sql', 'compare', 'structure_check'],
+  required: ['verdict', 'target', 'db', 'original_sql', 'candidate_sql', 'conclusion', 'tried', 'compare'],
 }
 
 function fail(text: string): ToolResult {
@@ -482,7 +474,7 @@ export function createTools(source: (() => Promise<Adapter>) | Connections, opti
     {
       name: 'report',
       description:
-        'Write the final tuning report as one HTML file in the project folder (sql-tuning-reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length.',
+        'Write the final tuning report as one HTML file in the project folder (sql-tuning-reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length. The top of the report is conclusion, causes, tried and next: short lines a reader skims — one thing per line, plain Korean words instead of jargon (값 종류 rather than cardinality), each number once, backticks only around names. Lines that are too long or use markdown are sent back.',
       inputSchema: names.length > 0 ? withConnection(REPORT_SCHEMA) : REPORT_SCHEMA,
       run: onConnection(async (args, name) => {
         // 결과서에는 연결 이름만(주소 · 계정 없음) — 이름 없는 연결 하나면 적지 않는다

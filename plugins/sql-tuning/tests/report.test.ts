@@ -27,7 +27,8 @@ describe('결과서 렌더러', () => {
     const html = render(win)
     expect(html).toContain('개선 성공')
     expect(html).toContain('결과 동일 확인')
-    expect(html).toContain('비용 4,210')
+    expect(html).toContain('4,210')
+    expect(html).toContain('91% 줄어듦')
     expect(html).toContain('3 / 3')
     expect(html).toContain('제안만 · 실행하지 않음')
     expect(html).toContain('확인 못 함') // 예상 효과 — 수치를 지어내지 않는다
@@ -43,9 +44,8 @@ describe('결과서 렌더러', () => {
   it('적용 보류 — 판정 · 참고 표시 · 원인 · 인덱스 없음, 실패를 숨기지 않는다', () => {
     const html = render(hold)
     expect(html).toContain('적용 보류')
-    expect(html).toContain('결과가 달라졌습니다')
+    expect(html).toContain('1개에서 행 수 · 체크섬이 다름')
     expect(html).toContain('1 / 2')
-    expect(html).toContain('참고 — 개선으로 세지 않음')
     expect(html).toContain('✕ 다름')
     expect(html).toContain('원래에만 있는 6행')
     expect(html).toContain('이번에는 제안이 없습니다')
@@ -67,7 +67,7 @@ describe('결과서 렌더러', () => {
 
   it('모든 글을 HTML 이스케이프한다 — 스크립트가 든 SQL · 이름 · 설명', () => {
     const evil = '<script>alert(1)</script>'
-    const html = render({ ...win, target: `T ${evil}`, original_sql: `SELECT '${evil}' FROM t`, candidate_sql: `SELECT "${evil}" FROM t`, diff_note: evil, cause: undefined, plan_full: { before: evil, after: evil }, project: evil, rules: [{ id: 'X', text: evil, status: 'applied' }], compare: [{ ...win.compare[0]!, label: evil }] })
+    const html = render({ ...win, target: `T ${evil}`, original_sql: `SELECT '${evil}' FROM t`, candidate_sql: `SELECT "${evil}" FROM t`, diff_note: evil, conclusion: evil, causes: [evil], tried: [{ step: 'structure', result: 'not_applicable', note: evil }], next: [evil], plan_full: { before: evil, after: evil }, project: evil, rules: [{ id: 'X', text: evil, status: 'applied' }], compare: [{ ...win.compare[0]!, label: evil }] })
     expect(html).not.toContain('<script')
     expect(html).not.toContain(evil)
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
@@ -153,41 +153,85 @@ describe('결과서 렌더러', () => {
     expect(meta.id).toBe(path.basename(path.dirname(file)))
     expect(meta.compare.sets).toBe(hold.compare.length)
     expect(meta.compare.same).toBeLessThan(meta.compare.sets)
-    expect(meta.cause.title).toBeTruthy()
+    expect(meta.conclusion).toBe(hold.conclusion)
+    expect(meta.causes).toEqual(hold.causes)
+    expect(meta.cause).toBeUndefined()
     const raw = readFileSync(metaFile, 'utf8')
     expect(raw).not.toContain('pw1234')
     expect(raw).not.toContain('original_sql')
     const ok = buildMeta(win, 'x', at, [])
     expect(ok).toMatchObject({ verdict: 'ok', index_proposed: true, cost: win.cost })
-    expect(ok.cause).toBeUndefined()
+    expect(ok.causes).toBeUndefined()
   })
 
-  it('개요 — 맨 앞에 요약 · 절 · 코드 블록으로 나오고, 문단 · `코드` 를 살리되 이스케이프한다', () => {
-    const html = render({
-      ...win,
-      overview: {
-        summary: '주소록 건수 조회가 OR 조건 때문에 전체 스캔이었습니다. UNION 으로 나눠 같은 결과를 확인했습니다.',
-        sections: [
-          { title: '원인', text: '최대 비용 단계는 `TABLE ACCESS FULL` 입니다.\n\n조건이 서로 다른 열을 OR 로 묶어 인덱스를 못 씁니다. <script>alert(1)</script>', code: '2. TABLE ACCESS FULL COMTNADBKMANAGE  cost=2' },
-          { title: '① SQL 리라이트 — 등가성 확인됨', text: '중복 제거가 필요해 UNION ALL 이 아니라 UNION 입니다.' },
-        ],
-      },
-    })
-    expect(html.indexOf('id="s0"')).toBeGreaterThan(0)
-    expect(html.indexOf('id="s0"')).toBeLessThan(html.indexOf('class="verdict"'))
-    expect(html).toContain('<h3>원인</h3>')
-    expect(html).toContain('<code>TABLE ACCESS FULL</code>')
-    expect(html).toContain('<p>조건이 서로 다른 열을')
-    expect(html).toContain('<pre class="raw">2. TABLE ACCESS FULL COMTNADBKMANAGE  cost=2</pre>')
-    expect(html).not.toContain('<script>alert(1)</script>')
-    expect(html).toContain('&lt;script&gt;')
+  it('맨 위는 결론 · 원인 · 시도한 것 · 다음에 할 일, 그 아래 상세 — `이름` 은 코드 모양, 나머지는 이스케이프', () => {
+    const html = render({ ...hold, next: ['`commentNo` 가 문자열로 넘어오는지 확인하세요. <b>x</b>'] })
+    const order = ['class="sum"', 'id="b-why"', 'id="b-try"', 'id="b-next"', 'class="detail-hd"', 'id="s3"', 'id="s4"', 'id="s5"']
+    const at = order.map((mark) => html.indexOf(mark))
+    expect(at.every((value) => value > 0)).toBe(true)
+    expect([...at].sort((x, y) => x - y)).toEqual(at)
+    expect(html).toContain('고친 SQL 이 결과를 바꿔서 적용하지 않습니다.')
+    expect(html).toContain('<code>commentNo</code>')
+    expect(html).toContain('&lt;b&gt;x&lt;/b&gt;')
+    expect(html).toContain('<b>구조</b><span class="chip tint">제안</span>')
+    expect(html).toContain('<b>SQL 고쳐 쓰기</b><span class="chip off">효과 없음</span>')
+    expect(html).not.toContain('class="cause"') // 결과 동일 아래의 원인 상자(위와 중복)와 구조 "제안"을 오류처럼 그리던 상자는 없다
+    expect(html).not.toContain('분리 · 구조 검토</h2>')
+    expect(html).toContain('<span class="no">01</span>고쳐 쓴 SQL')
+    expect(html).toContain('<span class="no">06</span>한계와 확인하지 못한 것')
   })
 
-  it('개요가 없으면 절을 그리지 않고, 틀린 모양은 알아듣게 거절한다', () => {
-    expect(render(win)).not.toContain('id="s0"')
-    const bad = parseReport({ ...win, overview: { sections: [{ title: '원인' }] } })
+  it('시도한 것은 단계 순서(① ~ ④)로, 원인 · 다음에 할 일이 없으면 그 칸을 그리지 않는다', () => {
+    const html = render({ ...win, tried: [...win.tried].reverse(), next: undefined })
+    expect(html.indexOf('<b>SQL 고쳐 쓰기</b>')).toBeLessThan(html.indexOf('<b>인덱스</b>'))
+    expect(html.indexOf('<b>인덱스</b>')).toBeLessThan(html.indexOf('<b>구조</b>'))
+    expect(html).not.toContain('id="b-why"')
+    expect(html).not.toContain('id="b-next"')
+  })
+
+  it('실측 시간은 compare 표의 한 줄 — 행 수 상한에 걸리지 않은 세트 중 원래가 가장 느린 것', () => {
+    const html = render(win)
+    expect(html).toContain('<span class="was">1,842</span> <span class="arrow">→</span> 96 <small>ms</small>')
+    expect(html).toContain('바인드 2 기준 · 95% 빨라짐')
+    const capped = render({ ...win, compare: [{ ...win.compare[1]!, partial: true }, win.compare[0]!] })
+    expect(capped).toContain('바인드 2 기준')
+    const flat = render({ ...win, compare: [{ ...win.compare[0]!, original: { ...win.compare[0]!.original, ms: 570 }, candidate: { ...win.compare[0]!.candidate, ms: 551 } }] })
+    expect(flat).toContain('차이 없음(5% 안)')
+    const slower = render({ ...win, compare: [{ ...win.compare[0]!, original: { ...win.compare[0]!.original, ms: 100 }, candidate: { ...win.compare[0]!.candidate, ms: 150 } }] })
+    expect(slower).toContain('50% 느려짐')
+  })
+
+  it('비용 · 실행계획 색 — 늘면 "오히려 늘어남" 과 주의색, 초록은 실제로 좋아졌을 때만', () => {
+    const worse = render({ ...hold, cost: { before: 5520, after: 5686 }, plan: win.plan })
+    expect(worse).toContain('<span class="up">5,686</span>')
+    expect(worse).toContain('오히려 늘어남')
+    expect(worse).toContain('class="plan flat worse"')
+    expect(render({ ...hold, cost: { before: 100, after: 100 }, plan: win.plan })).toContain('class="plan flat"')
+    expect(render(win)).toContain('class="plan "')
+    expect(worse).toContain('details.full .pair{margin-top:8px;grid-template-columns:minmax(0,1fr)')
+  })
+
+  it('요약 칸 — 80자를 넘거나 줄바꿈 · 마크다운이 있으면 칸 이름과 이유를 한꺼번에 알려 되돌린다', () => {
+    const long = '가'.repeat(81)
+    const bad = parseReport({ ...win, conclusion: long, causes: ['**데이터** 문제'], next: ['한 줄\n두 줄', '- 목록'], tried: [{ step: 'structure', result: 'proposed', note: '[링크](http://x)' }] })
     expect(bad.ok).toBe(false)
-    if (!bad.ok) expect(bad.error).toContain('overview.summary')
+    if (!bad.ok) {
+      expect(bad.error).toContain('conclusion has 81 characters (at most 80)')
+      expect(bad.error).toContain('causes[0] has markdown')
+      expect(bad.error).toContain('next[0] has a line break')
+      expect(bad.error).toContain('next[1] has markdown')
+      expect(bad.error).toContain('tried[0].note has markdown')
+      expect(bad.error).toContain('one thing per line')
+    }
+    expect(parseReport({ ...win, conclusion: '가'.repeat(80) }).ok).toBe(true)
+    expect(parseReport({ ...win, causes: ['a', 'b', 'c', 'd'] })).toMatchObject({ ok: false, error: expect.stringContaining('causes has 4 lines (at most 3)') })
+  })
+
+  it('시도한 것 — 구조 단계는 늘 있어야 하고, 같은 단계는 한 번만', () => {
+    expect(parseReport({ ...win, tried: [{ step: 'rewrite', result: 'improved', note: '빨라짐' }] })).toMatchObject({ ok: false, error: expect.stringContaining('tried must include the structure step') })
+    const twice = [{ step: 'structure', result: 'proposed', note: 'a' }, { step: 'structure', result: 'not_applicable', note: 'b' }]
+    expect(parseReport({ ...win, tried: twice })).toMatchObject({ ok: false, error: expect.stringContaining('tried has structure twice') })
+    expect(parseReport({ ...win, tried: [{ step: 'other', result: 'x', note: 'a' }] })).toMatchObject({ ok: false, error: expect.stringContaining('tried[0].step must be one of') })
   })
 
   it('바인드 값 — 문자열은 길이만, 숫자 · 불리언 · NULL 은 그대로', () => {
@@ -227,9 +271,10 @@ describe('입력 검사', () => {
     expect(!parsed.ok && parsed.error).toContain('compare[0].original.checksum is required')
   })
 
-  it("verdict 'ok' 인데 결과가 다르면 거절하고, hold 는 cause 가 있어야 한다", () => {
+  it("verdict 'ok' 인데 결과가 다르면 거절하고, hold 는 원인(causes)이 있어야 한다 · 결론은 늘 필수", () => {
     expect(parseReport({ ...hold, verdict: 'ok' })).toMatchObject({ ok: false, error: expect.stringContaining("use 'hold'") })
-    expect(parseReport({ ...hold, cause: undefined })).toMatchObject({ ok: false, error: expect.stringContaining('cause is required') })
+    expect(parseReport({ ...hold, causes: undefined })).toMatchObject({ ok: false, error: expect.stringContaining('causes is required') })
+    expect(parseReport({ ...win, conclusion: undefined })).toMatchObject({ ok: false, error: expect.stringContaining('conclusion must be a non-empty string') })
   })
 
   it('조건 조합은 나빠짐이 있으면 ok 를 거절하고, compare 는 20세트까지 받는다', () => {
@@ -238,15 +283,6 @@ describe('입력 검사', () => {
     expect(parseReport({ ...win, combinations: [{ label: '전부', result: 'bad' }] })).toMatchObject({ ok: false, error: expect.stringContaining('combinations[0].result') })
     const many = Array.from({ length: 18 }, () => win.compare[0])
     expect(parseReport({ ...win, compare: many }).ok).toBe(true)
-  })
-
-  it('분리 · 구조 검토는 필수이고, 결과서에 해당 없음 · 제안 있음으로 나온다', () => {
-    const { structure_check: _drop, ...without } = win
-    expect(parseReport(without)).toMatchObject({ ok: false, error: expect.stringContaining('structure_check is required') })
-    expect(parseReport({ ...win, structure_check: { result: 'maybe', text: 'x' } })).toMatchObject({ ok: false, error: expect.stringContaining('structure_check.result') })
-    expect(render(win)).toContain('분리 · 구조 검토')
-    expect(render(win)).toContain('해당 없음')
-    expect(render(hold)).toContain('제안 있음')
   })
 
   it('조건 조합 표가 결과서에 들어간다', () => {

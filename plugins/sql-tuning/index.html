@@ -540,7 +540,7 @@ async function fetchReports() {
   return { rows, total: names.length, truncated, readAt: Date.now() }
 }
 
-const signature = (row) => JSON.stringify([row.file, row.meta && [row.meta.verdict, row.meta.target, row.meta.cost, row.meta.compare, row.meta.cause, row.meta.index_proposed]])
+const signature = (row) => JSON.stringify([row.file, row.meta && [row.meta.verdict, row.meta.target, row.meta.cost, row.meta.compare, row.meta.cause, row.meta.conclusion, row.meta.causes, row.meta.index_proposed]])
 let markTimer
 function markChanges(before, after) {
   if (!before) return
@@ -869,10 +869,18 @@ function reportRow(row) {
       el('div', { class: 'l1' }, el('span', { class: 'tgt', title: meta.kind ?? '' }, meta.target), el('span', { class: 'when' }, when(row.at))),
       el('div', { class: 'l2' }, nums, el('span', { class: 'acts' }, evidence, remove)),
       delBox,
-      !ok && meta.cause && el('div', { class: 'reason' }, el('div', {}, el('span', { class: 'at' }, meta.cause.title)), el('span', { class: 'msg' }, meta.cause.text)),
+      !ok && reason(meta),
       meta.index_proposed && el('p', { class: 'note warn' }, el('b', {}, '인덱스 제안이 있습니다'), ' — 쓰기 부하 확인 뒤에 적용하세요. 결과서에 DDL 이 있습니다.'),
     ),
   )
+}
+
+// 보류 이유 — 0.17 부터 meta 는 conclusion · causes, 0.16 까지는 cause{title,text}. 둘 다 읽는다
+function reason(meta) {
+  const plain = (value) => value && value.replace(/`/g, '') // 결과서의 `이름` 표시는 패널에서는 글자만
+  const title = plain(meta.conclusion ?? meta.cause?.title)
+  const text = plain(meta.causes?.join(' ') ?? meta.cause?.text)
+  return title && el('div', { class: 'reason' }, el('div', {}, el('span', { class: 'at' }, title)), text && el('span', { class: 'msg' }, text))
 }
 
 function historyCard() {
