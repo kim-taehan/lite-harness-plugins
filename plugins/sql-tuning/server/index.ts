@@ -49,7 +49,7 @@ async function main(): Promise<void> {
       return { content: [{ type: 'text', text: result.text }], ...(result.isError && { isError: true }) }
     } catch (error) {
       const message = redact(error instanceof Error ? error.message : String(error), url)
-      const hint = sqlErrorHint(message)
+      const hint = sqlErrorHint(message, tool.name)
       return { content: [{ type: 'text', text: hint ? `${message}\n\n${hint}` : message }], isError: true }
     }
   })
