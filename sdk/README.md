@@ -167,6 +167,14 @@ my-plugin/
 - `ctx.effect(() => () => 정리)`: 서비스 자신의 정리다. 서비스가 내려갈 때(끄기·다시 설치·앱 종료) 불린다. `ctx.on` 으로 건 소식은 번들이 해제 함수를 안 불러도 같이 풀린다.
 - 정리는 **1초 안에** 끝낸다. 안 끝나면 호스트가 기다리지 않고 넘어간다(앱 종료 8초 기한을 지키려고). 던져도 다른 서비스·앱에는 새지 않는다.
 
+## 서비스가 멈추거나 죽으면 (시험 중 — 개발자 스위치)
+
+앱을 `LITECODE_SERVICE_PROCESS=1` 로 켜면 서비스 번들이 앱 밖 별도 프로세스(플러그인마다 하나)에서 돈다. 지금은 개발자 시험용이고 기본은 꺼져 있다 — 꺼진 앱에서는 아래가 일어나지 않는다.
+
+- **멈춤**: 번들이 무한 루프·긴 동기 계산으로 이벤트 루프를 **5초** 넘게 막으면 앱이 그 프로세스를 끈다. 기다리던 호출(패널 `service.call` · AI 도구 실행 등)은 `service-failed` 로 끝난다. 큰 동기 일은 잘게 나누거나 `host.process` 로 옮긴다.
+- **죽음**: 프로세스가 뜻밖에 끝나도 앱과 다른 플러그인은 그대로다.
+- **다시 띄우기**: 멈춤·죽음 뒤 **한 번** 저절로 새로 올린다(생성자부터 다시 — 메모리에 둔 상태는 사라진다, 남길 것은 `host.db` 에). 같은 버전으로 또 멈추거나 죽으면 꺼 둔 채 카드에 까닭을 보인다. 끄고 켜거나 버전을 올리거나 앱을 다시 켜면 다시 센다.
+
 ## 되올림 예산 (번들 크기)
 
 설치·다시 설치·켜기마다 번들을 새로 읽어 올린다. Node 가 모듈을 주소별로 기억해서 읽을 때마다 번들 하나만큼 메모리가 남는다(실측: 350KB 번들 20번 되올림에 힙 약 18MB).
@@ -344,7 +352,10 @@ const off = host.composer.register({ id: 'mic', icon: 'icons/mic.svg', title: '�
 녹음은 앱(대화 창)이 하고, 소리 조각을 서비스에 넘긴다. 받아쓰기 · 말 끝 판단은 플러그인 몫이다.
 
 ```ts
-await host.microphone.start((samples) => engine.accept(samples), { directory }) // 16kHz 1채널 float(-1..1), 0.1초(1600표본)씩
+await host.microphone.start((samples) => engine.accept(samples), {
+  directory,
+  onClose: (reason, tail) => { engine.accept(tail); engine.finish(); host.composer.update('mic', { active: false }) }, // 앱이 닫아도 알 수 있다
+}) // 16kHz 1채널 float(-1..1), 0.1초(1600표본)씩
 host.microphone.stop()
 ```
 
@@ -353,7 +364,10 @@ host.microphone.stop()
 - 프로젝트별(`scope: "project"`) 서비스는 `directory` 에 켜진 프로젝트 폴더를 준다(아니면 `not-on`).
 - 못 열면 `ServiceCallError` 를 던진다: `microphone-hidden`(앱 창이 숨었거나 최소화됨 — 사용자가 녹음 중 표시를 볼 수 없어 열지 않는다) · `microphone-denied`(OS · 앱 마이크 사용이 막힘) · `microphone-missing` · `microphone-busy` · `microphone-failed` · `no-window`(녹음할 대화 창이 없음). 사용자에게는 앱이 마이크 오류 문구로 알린다.
 - 열린 동안 앱이 **창 위쪽**에 "‹이름›이 마이크를 쓰는 중 [멈추기]" 를 띄우고(어느 화면에서나 보인다), 입력창 버튼에는 **빨간 점**을 붙인다. `host.composer.update` 로는 지울 수 없다.
-- `stop()` · 서비스가 내려감(끄기 · 지우기 · 다시 설치) · 마이크를 연 프로젝트에서 꺼짐 · 사용자의 [멈추기] · 창이 숨음 · 최소화 · 닫힘 · 화면 잠금 · 잠자기 · 장치가 뽑힘에 바로 닫히고, 그 뒤로 조각이 오지 않는다. 다시 열려면 `start` 를 다시 부른다.
+- `stop()` · 서비스가 내려감(끄기 · 지우기 · 다시 설치) · 마이크를 연 프로젝트에서 꺼짐 · 사용자의 [멈추기] · 창이 숨음 · 최소화 · 닫힘 · 화면 잠금 · 잠자기 · 앱 잠금 · 장치가 뽑힘에 바로 닫히고, 그 뒤로 조각이 오지 않는다. 다시 열려면 `start` 를 다시 부른다.
+- 닫히면 `onClose(reason, tail)` 가 한 번 불린다. `tail` 은 닫히기 직전 남은 소리 조각(`onChunk` 로 가지 않은 것, 없으면 길이 0)이다. 멈추는 사이에 생긴 아주 짧은 소리(보통 0.1초 이하)는 빠질 수 있다. `reason`:
+  `stopped`(이 서비스의 `stop()` — 창이 남은 소리를 넘긴 뒤라 조금 늦다) · `user`(녹음 중 표시의 [멈추기]) · `hidden`(창이 숨음 · 최소화 · 닫힘) · `locked`(화면 잠금 · 잠자기 · 앱 잠금) · `device`(장치가 뽑힘 · OS 가 끊음) · `project-off`(마이크를 연 프로젝트에서 꺼짐).
+  서비스가 내려가며 닫힐 때와 열리지 못한 `start`(던짐)에는 부르지 않는다. `onClose` 를 주지 않아도 된다 — 전처럼 동작한다. 옛 앱은 `onClose` 를 부르지 않는다.
 - 웹 접속 · 모바일에서는 쓸 수 없다. 옛 앱의 host 에는 `microphone` 이 없다 — `host.microphone?.start(…)` 처럼 있나 본다.
 
 ## 별도 프로세스 — host.process (권한 `process`)
@@ -533,7 +547,7 @@ await fake.dispose() // 해제 함수·ctx.effect 정리·소식 구독 해제
 - `host.dir` 은 `createFakeHost({ dir: '/시험용/폴더' })` 로 정한다(기본 `/fake/plugin`). `host.grammars.register` 는 `scope: "app"` 만 되고(아니면 던진다) id 겹침을 보며, 올린 것은 `fake.grammars()` 로 본다(모양 · 내장 확장자 거름은 진짜 앱이 한다). `host.locale` · `skills` · `agents` · `lsp` 도 `fake.locales()` · `skills()` · `agents()` · `lspServers()` 로 본다.
 - `host.db`: 가짜 host 가 메모리로 같은 `host.db` 를 흉내 낸다 — 인자 검사 · 조건 계산 · 한도 · 오류 코드는 진짜 앱과 같은 코드를 쓰고 같은 사례를 양쪽에 돌려 확인한다(프로젝트별 서비스는 `directory` 글자 그대로 이름 공간, 파일은 쓰지 않는다). 한도를 줄여 `db-full` 같은 길을 시험하려면 `createFakeHost({ dbLimits: { totalBytes: 1000 } })`. `calls: { 'db.get': … }` 로 직접 흉내 내면 그것이 먼저다.
 - `host.composer`: 가짜 host 는 모양 검사 · id 겹침과 올림 · 바꿈 · 걷기만 같고 아이콘 파일은 읽지 않는다. 올린 버튼은 `fake.composerButtons()`, 누르기는 `fake.pressComposerButton(id, { directory })`(그 프로젝트에서 켜진 때만) — 누른 action 이 도는 동안은 `chat.compose` 의 `target: 'current'` 가 `not-allowed` 없이 `calls` 로 간다.
-- `host.microphone`: 가짜 host 는 녹음하지 않는다. `start` 뒤 `fake.pushMicrophone(new Float32Array(1600))` 로 조각을 밀어 넣고, `fake.microphoneOpen()` 으로 열렸나 본다. 실패 길은 `createFakeHost({ microphoneError: 'microphone-denied' })`. 권한(`permissions`)은 흉내 내지 않는다.
+- `host.microphone`: 가짜 host 는 녹음하지 않는다. `start` 뒤 `fake.pushMicrophone(new Float32Array(1600))` 로 조각을 밀어 넣고, `fake.microphoneOpen()` 으로 열렸나 본다. 앱이 닫은 것처럼 하려면 `fake.closeMicrophone('user', tail)` — `onClose` 가 그 까닭과 tail(안 주면 길이 0)로 불린다. 가짜 host 의 `stop()` 은 빈 tail 로 `'stopped'` 를 곧바로 알린다. 실패 길은 `createFakeHost({ microphoneError: 'microphone-denied' })`. 권한(`permissions`)은 흉내 내지 않는다.
 - `host.fetch(url, { auth: 'sso' })`: 가짜 host 는 토큰을 붙이지 않는다. 실패 길은 `createFakeHost({ ssoError: 'sso-reauth-required' })`, 아니면 `calls['network.fetch']` 가 받는다.
 - `host.process`: 가짜 host 는 스크립트를 실행하지 않는다. `fake.processes()` 로 띄운 것(`script` · `args` · `posted` · `running`)을 보고, `send(message)` 로 프로세스가 보낸 메시지를, `exit(code)` 로 죽음을 흉내 낸다. 한도(2개)와 내리면 꺼짐은 진짜와 같고, 파일 · 권한 · 바깥 요청 점검은 흉내 내지 않는다.
 - `host.panel.emit` 은 패널에 가지 않고 `fake.pushes()` 에 쌓인다(이름 검사 · JSON 복사 · 64KB · 초당 20번은 진짜와 같다).

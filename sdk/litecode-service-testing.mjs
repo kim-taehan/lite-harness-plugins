@@ -1087,10 +1087,13 @@ export function createFakeHost(options = {}) {
     const processes = [];
     /** 열려 있던 마이크가 마지막으로 닫힌 시각 — 닫힌 뒤 30초도 chat.compose 의 target 'current' 를 통과시킨다 (#2820) */
     let microphoneClosedAt;
+    /** 닫고 닫기 전의 마이크를 돌려준다 — 닫힘 알림(onClose)은 부르는 쪽이 정한다(서비스가 내려가며 닫을 때는 부르지 않는다, #2821) */
     const closeMicrophone = () => {
-        if (microphone)
+        const open = microphone;
+        if (open)
             microphoneClosedAt = Date.now();
         microphone = undefined;
+        return open;
     };
     const composingByMicrophone = () => microphone !== undefined || (microphoneClosedAt !== undefined && Date.now() - microphoneClosedAt < COMPOSE_CURRENT_GRACE_MS);
     /** 도는 입력창 버튼 action 의 누른 시각들 — chat.compose 의 target 'current' 는 누른 뒤 30초까지(그 전에 끝나면 끝날 때까지)나 마이크가 열린 동안(닫힌 뒤 30초 포함)만 (#2820) */
@@ -1285,7 +1288,7 @@ export function createFakeHost(options = {}) {
         },
         microphone: {
             start: async (onChunk, startOptions) => {
-                if (typeof onChunk !== 'function')
+                if (typeof onChunk !== 'function' || (startOptions?.onClose !== undefined && typeof startOptions.onClose !== 'function'))
                     throw new ServiceCallError('params-invalid');
                 if (scope !== 'app' && (startOptions?.directory === undefined || !(await enabledIn(startOptions.directory))))
                     throw new ServiceCallError('not-on');
@@ -1293,10 +1296,18 @@ export function createFakeHost(options = {}) {
                     throw new ServiceCallError(options.microphoneError);
                 if (microphone)
                     throw new ServiceCallError('microphone-busy');
-                microphone = onChunk;
-                cleanups.push(closeMicrophone);
+                microphone = { onChunk, onClose: startOptions?.onClose };
+                // 서비스가 내려가며 닫힐 때는 onClose 를 부르지 않는다 — 진짜 앱과 같다
+                cleanups.push(() => void closeMicrophone());
             },
-            stop: closeMicrophone,
+            stop: () => {
+                const closed = closeMicrophone();
+                // 진짜 앱처럼 서비스의 onClose 가 던져도 stop() 은 던지지 않는다 (#2825 리뷰)
+                try {
+                    closed?.onClose?.('stopped', new Float32Array(0));
+                }
+                catch { /* 진짜 앱도 삼키고 이어간다 */ }
+            },
         },
         process: {
             fork: async (script, forkOptions) => {
@@ -1448,7 +1459,15 @@ export function createFakeHost(options = {}) {
         pushMicrophone(samples) {
             if (!microphone)
                 throw new Error('microphone is not open');
-            microphone(samples);
+            microphone.onChunk(samples);
+        },
+        /** 앱이 마이크를 닫은 것처럼 서비스의 onClose 를 부른다(user · hidden · locked · device · project-off …) — tail 은 닫히기 직전 남은 조각(안 주면 빈 것). 열려 있지 않으면 던진다.
+         *  가짜 host 의 stop() 은 빈 tail 로 'stopped' 를 곧바로 알린다(진짜 앱은 창이 남은 조각을 넘긴 뒤 알린다) */
+        closeMicrophone(reason, tail = new Float32Array(0)) {
+            const open = closeMicrophone();
+            if (!open)
+                throw new Error('microphone is not open');
+            open.onClose?.(reason, tail);
         },
         /** host.process.fork 로 띄운 프로세스 — 띄운 순서대로, 끝난 것도 남는다(running 이 false) */
         processes: () => [...processes],
