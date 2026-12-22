@@ -318,6 +318,21 @@ describe('report 도구', () => {
     for (const secret of ['Pw0rd-xyz', 'pg.internal.example', 'dev_ro']) expect(html).not.toContain(secret)
   })
 
+  it('연결이 여럿이면 결과서 · meta.json 에 연결 이름만 적고, 모든 연결의 비밀번호 · 호스트 · 계정을 지운다', async () => {
+    const cwd = temp()
+    const tool = createTools(
+      { names: ['계정계', '정보계'], adapter: async () => fakeAdapter() },
+      { rowLimit: 3, timeoutMs: 1000, report: { cwd, now: () => at, databaseUrls: ['oracle://acct_ro:Aa-111@acct.internal:1521/A', 'oracle://info_ro:Bb-222@info.internal:1521/B'] } },
+    ).find((candidate) => candidate.name === 'report')!
+    expect((await tool.run(win as unknown as Record<string, unknown>)).text).toBe('Choose a connection: 계정계, 정보계.')
+    await tool.run({ ...win, connection: '정보계', source: { file: 'info.internal/Bb-222/acct_ro' } } as unknown as Record<string, unknown>)
+    const dir = path.join(cwd, 'sql-tuning-reports/20261109-143205')
+    const html = readFileSync(path.join(dir, 'index.html'), 'utf8')
+    expect(html).toContain('연결 정보계')
+    for (const secret of ['Aa-111', 'Bb-222', 'acct.internal', 'info.internal', 'acct_ro', 'info_ro']) expect(html).not.toContain(secret)
+    expect(JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'))).toMatchObject({ connection: '정보계' })
+  })
+
   it('필수 필드가 빠지면 알아듣게 오류를 내고 파일을 만들지 않는다', async () => {
     const cwd = temp()
     const result = await reportTool(cwd).run({ verdict: 'ok', target: 'X' })

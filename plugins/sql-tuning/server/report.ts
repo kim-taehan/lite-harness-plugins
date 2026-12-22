@@ -30,6 +30,8 @@ export interface ReportInput {
   kind?: string
   project?: string
   db: 'oracle'
+  /** 연결 이름(계정계 · 정보계 …) — 연결이 여럿일 때. 주소 · 계정은 적지 않는다 */
+  connection?: string
   schema?: string
   source?: { file: string; line?: number }
   original_sql: string
@@ -197,8 +199,8 @@ export function parseReport(args: Record<string, unknown>): Parsed {
   const structureText = structure && c.str(structure, 'text', 'structure_check.', true, 1500)
 
   const input: Partial<ReportInput> = {}
-  for (const key of ['kind', 'project', 'schema', 'diff_note'] as const) {
-    const value = c.str(args, key, '', false, key === 'diff_note' ? 1000 : 300)
+  for (const key of ['kind', 'project', 'connection', 'schema', 'diff_note'] as const) {
+    const value = c.str(args, key, '', false, key === 'diff_note' ? 1000 : key === 'connection' ? 60 : 300)
     if (value) input[key] = value
   }
   const source = c.obj(args, 'source', '', false)
@@ -677,7 +679,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     <h1>${clean(input.target)}</h1>
     <dl class="facts">
       <div><dt>프로젝트</dt><dd>${input.project ? clean(input.project) : '-'}</dd></div>
-      <div><dt>DB</dt><dd>${dbName}<small>${input.schema ? `스키마 ${clean(input.schema)} · ` : ''}개발 DB</small></dd></div>
+      <div><dt>DB</dt><dd>${dbName}<small>${input.connection ? `연결 ${clean(input.connection)} · ` : ''}${input.schema ? `스키마 ${clean(input.schema)} · ` : ''}개발 DB</small></dd></div>
       <div><dt>시각</dt><dd>${when(context.at)}</dd></div>
       ${input.source ? `<div class="src"><dt>요청한 SQL 의 출처</dt><dd><code>${clean(input.source.file)}${input.source.line ? `:${input.source.line}` : ''}</code></dd></div>` : ''}
     </dl>
@@ -858,6 +860,7 @@ export interface ReportMeta {
   kind?: string
   project?: string
   db: 'oracle'
+  connection?: string
   verdict: Verdict
   cost?: { before: number; after: number }
   compare: { sets: number; same: number; partial: number }
@@ -878,6 +881,7 @@ export function buildMeta(input: ReportInput, id: string, at: Date, hide: string
     ...(input.kind && { kind: clean(input.kind, 60) }),
     ...(input.project && { project: clean(input.project, 120) }),
     db: input.db,
+    ...(input.connection && { connection: clean(input.connection, 60) }),
     verdict: input.verdict,
     ...(input.cost && { cost: input.cost }),
     compare: { sets: input.compare.length, same: input.compare.filter(same).length, partial: input.compare.filter((set) => set.partial === true).length },

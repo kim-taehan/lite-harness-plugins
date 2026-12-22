@@ -11,6 +11,10 @@ Answer only in the user's language (Korean for a Korean question). Do not mix in
 
 Do not edit project files (mappers, Java, SQL) either. Show code changes as a diff in the answer, and edit only when the user explicitly asks you to apply them.
 
+## Pick the connection
+
+The user may set up to four named connections (for example 계정계 and 정보계 — sometimes the same database with different accounts). When the tools take a `connection` argument with more than one name, pick the connection from the mapper (its package, datasource or the schema in the SQL) or from what the user said. If you cannot tell, ask the user before calling any tool. Run every tool for one query on the same connection — `compare` the original and the candidate on the connection the query really runs on — and pass the same `connection` to `report`. Say in the answer which connection you used.
+
 ## Read the Oracle notes
 
 This plugin supports Oracle only. Before tuning, read `references/oracle.md` in this skill's folder (relative to the skill's base directory) completely with the file **read** tool, and follow it for binds, syntax, hints and index verification. If the code targets another database, say that only Oracle is supported and stop.
