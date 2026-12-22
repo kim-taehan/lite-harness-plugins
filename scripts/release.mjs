@@ -1,6 +1,6 @@
 // 플러그인 발행 — `npm run release <id 또는 폴더> [--platform darwin-arm64] [--data <서버 데이터 폴더>] [--sign-key 개인키 --key-id 키id] [--dry-run]`
 // zip 만 만들고 `litecode-deploy plugin publish` 로 넘긴다. 카탈로그 · sha256 · 순번 · 서명은 서버가 만든다.
-// 폴더에 build.mjs 가 있으면 그것을 돌려 build/<폴더>[-<platform>].zip 을 받고(sonarqube 처럼 플랫폼 전용이면 --platform),
+// 폴더에 build.mjs 가 있으면 그것을 돌려 build/<폴더>[-<platform>].zip 을 받고(java-lsp 처럼 플랫폼 전용이면 --platform),
 // 없으면 plugins/<폴더>/ 의 파일을 폴더 없이 묶어 build/<id>-<version>.zip 에 둔다. `--zip <파일>` 은 따로 묶은 zip 을 그대로 올린다.
 // changes.txt · README.md · tests/ 는 zip 에 넣지 않는다 — changes.txt 는 --changes-file 로 서버에 간다 (분류는 categories.json → --category)
 // categories.json 의 "unlisted" 는 "올리지 않는다" 이다 — 이름으로 불러도 건너뛴다. 이미 서버에 있는 것을 내리는 것은 `litecode-deploy plugin remove <id>` (docs/guides/publish.md)

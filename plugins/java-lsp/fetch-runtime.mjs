@@ -46,7 +46,7 @@ const MODULES = [
   'jdk.xml.dom,jdk.zipfs',
 ].join(',')
 
-// 타깃 이름은 sonarqube fetch-runtime 과 같다. jdk 는 jlink 를 돌릴 JDK(이 판일 때만 받는다), jmods 는 jlink 재료, config 는 남길 JDT LS 설정 폴더
+// jdk 는 jlink 를 돌릴 JDK(이 판일 때만 받는다), jmods 는 jlink 재료, config 는 남길 JDT LS 설정 폴더
 export const TARGETS = {
   'mac-arm64': {
     platform: 'darwin', arch: 'arm64', config: 'config_mac_arm', java: 'java',

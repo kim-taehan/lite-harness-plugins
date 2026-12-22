@@ -141,7 +141,7 @@ export default (host) =>
 - 모듈을 빼서 줄이는 것은 조심합니다. 서버가 자기 런타임을 사용자 코드의 JDK 로도 쓰면, 빠진 모듈 때문에 사용자 코드에 가짜 오류가 납니다.
 - 서비스 번들(`service.mjs`)은 작습니다(서버 정의만) — 4MB 상한에 걸릴 일이 없습니다. 크기는 런타임이 차지합니다.
 - `build.mjs` 가 상한을 넘으면 멈추게 합니다.
-- 런타임이 플랫폼마다 다르므로 **플랫폼 전용**으로 올립니다. 사용자 PC 와 같은 플랫폼의 zip 만 앱에 보입니다(sonarqube 와 같음).
+- 런타임이 플랫폼마다 다르므로 **플랫폼 전용**으로 올립니다. 사용자 PC 와 같은 플랫폼의 zip 만 앱에 보입니다.
   ```sh
   node plugins/<id>/build.mjs --platform darwin-arm64          # → build/<id>-darwin-arm64.zip
   node plugins/<id>/build.mjs --platform darwin-arm64 --dir    # → build/<id>-darwin-arm64/ (개발 모드에서 연결)
