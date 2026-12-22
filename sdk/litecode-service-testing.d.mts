@@ -1,5 +1,5 @@
 // 생성물 — 직접 고치지 않는다. 원본: desktop 의 shared/plugins/serviceApi.ts · serviceHostCore.ts · composerButton.ts · compose.ts · serviceHostFake.ts · serviceDb.ts · dbClient.ts · docQuery.ts · docStore.ts · docMemory.ts · docCall.ts, 만드는 곳: scripts/generate-plugin-sdk.mjs
-import type { ExposedCall, ServiceBase, ServiceComposerButton, ServiceComposerLive, ServiceGrammar, ServiceCallMethod, ServiceContext, ServiceDbUsage, ServiceEventMap, ServiceEventName, ServiceHost, ServiceInjectKey, ServiceMcpServer, ServiceToolCall } from './litecode-service.js'
+import type { ExposedCall, MicrophoneCloseReason, ServiceBase, ServiceComposerButton, ServiceComposerLive, ServiceGrammar, ServiceCallMethod, ServiceContext, ServiceDbUsage, ServiceEventMap, ServiceEventName, ServiceHost, ServiceInjectKey, ServiceMcpServer, ServiceToolCall } from './litecode-service.js'
 
 export interface FakeHostOptions {
   /** 기본 'project' — manifest scope 와 같다 */
@@ -56,6 +56,8 @@ export interface FakeHost {
   microphoneOpen(): boolean
   /** 마이크에 소리 조각이 들어온 것처럼 서비스의 onChunk 를 부른다 — 열려 있지 않으면 던진다 */
   pushMicrophone(samples: Float32Array): void
+  /** 앱이 마이크를 닫은 것처럼 onClose 를 부르고 닫는다 — tail 을 안 주면 빈 것. 열려 있지 않으면 던진다. 가짜 host 의 stop() 은 빈 tail 로 'stopped' 를 곧바로 알린다 */
+  closeMicrophone(reason: MicrophoneCloseReason, tail?: Float32Array): void
   /** host.process.fork 로 띄운 프로세스 — 띄운 순서대로, 끝난 것도 남는다(running 이 false). 가짜 host 는 스크립트를 실행하지 않고 파일 · 권한 · 바깥 요청 점검도 하지 않는다 */
   processes(): FakeProcess[]
   /** host.composer.register 로 올려 둔 입력창 버튼 — 지금 툴팁 · 아이콘 경로 · 켜짐. 걷거나 서비스를 내리면 빠진다(가짜 host 는 아이콘 파일을 읽지 않는다) */

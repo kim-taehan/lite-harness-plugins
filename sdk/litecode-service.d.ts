@@ -164,15 +164,20 @@ export interface ServiceProcess {
   kill(): void
 }
 
+/** host.microphone 의 onClose 가 받는 닫힌 까닭 — stopped(이 서비스의 stop) · user(녹음 중 표시의 [멈추기]) · hidden(창이 숨음 · 최소화 · 닫힘) · locked(화면 잠금 · 잠자기 · 앱 잠금) ·
+ *  device(장치가 뽑힘 · OS 가 끊음) · project-off(마이크를 연 프로젝트에서 꺼짐). tail 은 닫히기 직전 남은 소리 조각(onChunk 로 가지 않은 것, 없으면 길이 0) */
+export type MicrophoneCloseReason = 'stopped' | 'user' | 'hidden' | 'locked' | 'device' | 'project-off'
+
 /** host.microphone — 녹음은 앱(대화 창)이 하고 소리 조각을 서비스에 넘긴다. 열린 동안 앱이 창 위쪽에 "‹이름›이 마이크를 쓰는 중 [멈추기]" 를, 입력창 버튼에 빨간 점을 붙인다 — 플러그인은 지울 수 없다 */
 export interface ServiceMicrophoneApi {
   /** 마이크를 연다 — 열리면 끝나고, 그 뒤 onChunk 가 0.1초마다 16kHz 1채널 float(-1..1) 조각(보통 1600표본)을 받는다.
    *  **한 번에 하나** — 앱 전체에 마이크는 하나라서, 이미 열려 있으면(이 플러그인 · 다른 플러그인) microphone-busy 로 던진다.
    *  프로젝트별(scope "project") 서비스는 options.directory 에 켜진 프로젝트 폴더를 준다(아니면 not-on).
    *  못 열면 ServiceCallError: permission-missing(microphone 권한 없음) · microphone-hidden(앱 창이 숨었거나 최소화됨 — 사용자가 녹음 중 표시를 볼 수 없다) · microphone-denied(OS · 앱 마이크 사용이 막힘) · microphone-missing(마이크 없음) · microphone-busy · microphone-failed · no-window(녹음할 대화 창이 없음). 사용자에게는 앱이 마이크 오류 문구로 알린다.
-   *  stop · 서비스가 내려감(끄기 · 지우기 · 다시 설치) · 마이크를 연 프로젝트에서 꺼짐 · 사용자가 녹음 중 표시의 [멈추기] · 창이 숨음 · 최소화 · 닫힘 · 화면 잠금 · 잠자기 · 장치가 뽑힘에 바로 닫힌다 — 그 뒤로 조각이 오지 않는다. 다시 열려면 start 를 다시 부른다 */
-  start(onChunk: (samples: Float32Array) => void, options?: { directory?: string }): Promise<void>
-  /** 닫는다 — 열려 있지 않으면 아무것도 안 한다. 여는 중에 부르면 start 가 microphone-failed 로 끝난다 */
+   *  stop · 서비스가 내려감(끄기 · 지우기 · 다시 설치) · 마이크를 연 프로젝트에서 꺼짐 · 사용자가 녹음 중 표시의 [멈추기] · 창이 숨음 · 최소화 · 닫힘 · 화면 잠금 · 잠자기 · 앱 잠금 · 장치가 뽑힘에 바로 닫힌다 — 그 뒤로 조각이 오지 않는다. 다시 열려면 start 를 다시 부른다.
+   *  닫히면 options.onClose 가 한 번 불린다(까닭 · 남은 조각) — 서비스가 내려가며 닫힐 때와 열리지 못한 start 에는 부르지 않는다. 옛 앱은 onClose 를 부르지 않는다 */
+  start(onChunk: (samples: Float32Array) => void, options?: { directory?: string; onClose?: (reason: MicrophoneCloseReason, tail: Float32Array) => void }): Promise<void>
+  /** 닫는다 — 열려 있지 않으면 아무것도 안 한다. 여는 중에 부르면 start 가 microphone-failed 로 끝난다. 열려 있었으면 onClose 가 'stopped' 와 남은 조각으로 불린다(창이 남은 소리를 넘긴 뒤라 조금 늦다) */
   stop(): void
 }
 
