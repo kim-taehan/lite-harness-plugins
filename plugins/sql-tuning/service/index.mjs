@@ -1,7 +1,7 @@
 // SQL 튜닝 서비스 (0.10.0) — 앱 안에서 도는 얇은 코드. 하는 일 셋:
 //  1. DB 를 읽는 MCP 서버(server/sql-tuning.mjs)를 앱에 등록한다 — 일은 별도 자식 프로세스가 한다(오래 걸리는 쿼리 · DB 비밀번호를 앱 프로세스 밖에 둔다).
 //     DB 비밀번호는 서비스가 읽지 않는다: ${secret:password} 자리표시로 서버 프로세스의 환경 변수로만 간다. 연결 2~4 는 conn<N>_* 칸(connectionEnv).
-//  2. 패널이 service.call 한 통로로 앱에 닿게 중계한다(표준 문서 읽기 · 쓰기 · 설정 요약 · 연결 확인 …) — 같은 이름 · 같은 권한 검사의 host.call.
+//  2. 패널이 service.call 한 통로로 앱에 닿게 중계한다(표준 문서 읽기 · 쓰기 · 설정 열기 …) — 같은 이름 · 같은 권한 검사의 host.call.
 //  4. 프로젝트 파일 바뀜 소식(project.filesChanged) 중 결과서 폴더(sql-tuning-reports)의 것만 패널에 `reports` 소식으로 전달한다 — 튜닝 이력 목록이 저절로 갱신되게.
 //  3. 스킬(skills/sql-tuning — SKILL.md 와 references/)을 host.skills.register 로 올린다. 패널이 읽는 "플러그인 기본 표준"(references/sql-standard.md)은
 //     host.skills.readFile 로 읽어 준다(사용자가 얹은 글이 먼저, 없으면 스킬 폴더에 든 원래 파일).
@@ -16,8 +16,6 @@ export const RELAY = {
   removeFile: 'project.removeFile',
   openFile: 'project.openFile',
   projectInfo: 'project.info',
-  settingsSummary: 'settings.summary',
-  settingsCheck: 'settings.check',
   settingsOpen: 'settings.open',
 }
 

@@ -120,6 +120,20 @@ describe('service', () => {
     expect(start().fake.names().sort()).toEqual([...Object.keys(RELAY), 'bundledFile', 'deleteReport'].sort())
   })
 
+  it('패널(index.html)이 부르는 이름과 서비스가 내는 이름이 같다 — 패널이 안 쓰는 중계를 남기지 않는다', () => {
+    const panel = readFileSync(path.join(here, 'index.html'), 'utf8')
+    const relay = /const RELAY = \{([\s\S]*?)\n\}/.exec(panel)?.[1] ?? ''
+    const names = [...relay.matchAll(/:\s*'([A-Za-z]+)'/g)].map((match) => match[1])
+    expect(names.sort()).toEqual(start().fake.names().sort())
+  })
+
+  it('패널은 제목 줄 단추 둘([설정] · [표준])만 두고 연결 상태를 읽지 않는다', () => {
+    const panel = readFileSync(path.join(here, 'index.html'), 'utf8')
+    expect(panel).toContain("button('설정'")
+    expect(panel).toContain("button('표준'")
+    expect(panel).not.toMatch(/settings\.(summary|check)/)
+  })
+
   it('스킬 폴더를 서비스가 올린다 — 이름이 SKILL.md frontmatter 와 같고 SKILL.md · references 가 있다', () => {
     const { fake } = start()
     expect(fake.skills()).toEqual([{ name: 'sql-tuning', dir: 'skills/sql-tuning' }])
