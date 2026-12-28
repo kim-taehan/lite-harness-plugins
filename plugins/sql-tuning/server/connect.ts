@@ -34,7 +34,8 @@ export function adapterFor(url: string, options: AdapterOptions): Adapter {
 export function databaseUrlFromEnv(env: NodeJS.ProcessEnv): string {
   const direct = env['DATABASE_URL']?.trim()
   if (direct) return direct
-  const host = env['SQL_TUNING_HOST']?.trim()
+  // RAC 처럼 노드가 여럿이면 쉼표로 잇는다 — 드라이버가 앞에서부터 붙어 보고 안 되면 다음으로 넘어간다
+  const host = env['SQL_TUNING_HOST']?.split(',').map((part) => part.trim()).filter(Boolean).join(',')
   const user = env['SQL_TUNING_USER']?.trim()
   const service = env['SQL_TUNING_SERVICE']?.trim()
   if (!host || !user || !service) return ''

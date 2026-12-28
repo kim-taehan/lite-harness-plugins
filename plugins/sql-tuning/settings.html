@@ -257,6 +257,7 @@ function renderDetail() {
       ${field('service', '서비스 이름', { mono: true, full: true, ph: inherit ? first.service : 'ORCLPDB' })}
     </div>`
     }
+    ${c.way === 'url' ? '' : '<p class="hint">RAC 처럼 노드가 여럿이면 호스트를 쉼표로 이어 적습니다 — 앞 노드가 안 되면 다음 노드로 붙습니다.</p>'}
     ${inherit ? `<p class="hint">주소를 비우면 연결 1(${esc(nameOf(0))})의 주소를 씁니다.</p>` : ''}</div>
     <h2 class="cap">계정</h2>
     <div class="card"><div class="grid">

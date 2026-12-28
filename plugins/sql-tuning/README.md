@@ -9,7 +9,7 @@ SQL 튜닝 도우미 — 개발 DB(**Oracle 만** — 0.15.0 에서 PostgreSQL �
 
 - 범위: `"project"`(0.10.0 에서 적음 — 표준 21번). 프로젝트마다 DB 가 다르므로 켠 프로젝트에서만 쓰이고, 연결 정보는 `settingsPer: "project"` 라 프로젝트마다 따로.
 - 권한: `service`(서비스 선언과 짝 — MCP 서버 등록과 패널 중계) · `project`(패널이 이 프로젝트의 표준 문서를 읽음) · `projectWrite`(패널에서 `.litecode/sql-standard.md` 를 고침) · `secrets`(0.16.0 — 설정 페이지 `settings.html` 이 비밀번호 칸을 그리려면 필요하다: 페이지가 입력한 비밀번호를 보므로 앱이 이 권한이 있을 때만 페이지를 쓰고, 없으면 앱 기본 폼으로 그린다 — desktop #2835 `withSettingsPage`. `secrets.*` 호출은 서비스 · 패널 모두 쓰지 않는다). DB 비밀번호는 설정의 `type: "secret"` 칸에 저장되고 `${secret:<키>}` 로 서버 프로세스의 환경 변수로만 간다. 권한이 늘었으므로 0.16.0 으로 올리면 사용자가 한 번 다시 허락한다.
-- 연결: 최대 4개(0.16.0). 연결 1 은 옛 칸 그대로(`name` 만 더함) — 0.15 이하에서 넣은 값이 그대로 이어진다. 연결 2~4 는 `conn<N>_*` 칸이고 아이디가 있어야 연결로 친다. 주소 칸(호스트 · 포트 · 서비스)을 비우면 연결 1 의 주소를 쓴다(같은 DB 의 다른 계정 — 계정계 · 정보계). AI 는 도구의 `connection` 인자(이름)로 고르고, MCP 서버는 하나다.
+- 연결: 최대 4개(0.16.0). 연결 1 은 옛 칸 그대로(`name` 만 더함) — 0.15 이하에서 넣은 값이 그대로 이어진다. 연결 2~4 는 `conn<N>_*` 칸이고 아이디가 있어야 연결로 친다. 주소 칸(호스트 · 포트 · 서비스)을 비우면 연결 1 의 주소를 쓴다(같은 DB 의 다른 계정 — 계정계 · 정보계). AI 는 도구의 `connection` 인자(이름)로 고르고, MCP 서버는 하나다. RAC 처럼 노드가 여럿이면 호스트 칸에 쉼표로 잇는다(`10.0.0.1,10.0.0.2` — 0.22.0): Easy Connect 의 호스트 목록이 되어 앞 노드에 3초 안에 붙지 못하면 다음 노드로 붙는다(`transport_connect_timeout=3`). 실행 기록 도구(`top_queries` · `captured_sql` · `impact_check`)는 `GV$` 로 모든 노드의 기록을 `sql_id` 로 합쳐 본다 — 붙은 노드의 기록만 보는 `V$` 로는 다른 노드에서 돈 느린 SQL 을 놓친다.
 
 ## 구성
 
@@ -45,7 +45,7 @@ DB 연결 정보는 "이 프로젝트" 로 켜면 프로젝트마다 따로, "�
 ## MCP 서버로 쓰기 (davis-code 등, 이 저장소에서)
 
 1. DB 계정은 **조회 전용**으로 만든다 — 서버는 권한을 대신 지킬 수 없다(읽기 전용 트랜잭션 · 문장 검사는 둘째 담).
-   - Oracle: `CREATE SESSION` + 대상 테이블 `SELECT` + `SELECT_CATALOG_ROLE`(V$SQLAREA · DISPLAY_CURSOR). INSERT 권한 없이도 `EXPLAIN PLAN` 은 된다(PLAN_TABLE 은 세션 임시 테이블, 실측 2026-11-02 Oracle Free 23).
+   - Oracle: `CREATE SESSION` + 대상 테이블 `SELECT` + `SELECT_CATALOG_ROLE`(GV$SQLAREA · GV$SQL_BIND_CAPTURE · DISPLAY_CURSOR — RAC 면 모든 노드의 기록을 sql_id 로 합쳐 본다). INSERT 권한 없이도 `EXPLAIN PLAN` 은 된다(PLAN_TABLE 은 세션 임시 테이블, 실측 2026-11-02 Oracle Free 23).
 2. 앱 MCP 팝업에서 이 프로젝트에 서버를 더한다 — 명령 `node plugins/sql-tuning/server/index.ts`, env `DATABASE_URL` 은 **비밀 변수**로(앱이 암호화, AI 는 값을 못 본다). 파일로 쓰면:
    ```json
    { "mcpServers": { "sql-tuning": { "command": "node", "args": ["plugins/sql-tuning/server/index.ts"], "env": { "DATABASE_URL": "${DB_URL}" } } } }
@@ -64,7 +64,7 @@ Oracle 의 인덱스 사용 수(`DBA_INDEX_USAGE`, 12.2+)는 표본 추적이고
 
 ## 라이선스 (Oracle)
 
-`DBMS_SQLTUNE`(Tuning Pack) · AWR `DBA_HIST_*`(Diagnostics Pack)은 쓰지 않는다. `EXPLAIN PLAN` · `DBMS_XPLAN` · `V$SQLAREA` 는 팩 없이 쓰는 것으로 알고 있으나 고객사 적용 전에 라이선스 담당 확인.
+`DBMS_SQLTUNE`(Tuning Pack) · AWR `DBA_HIST_*`(Diagnostics Pack)은 쓰지 않는다. `EXPLAIN PLAN` · `DBMS_XPLAN` · `GV$SQLAREA` 는 팩 없이 쓰는 것으로 알고 있으나 고객사 적용 전에 라이선스 담당 확인.
 
 ## 개발
 

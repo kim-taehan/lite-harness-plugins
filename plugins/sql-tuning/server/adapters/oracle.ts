@@ -26,14 +26,21 @@ export interface OracleDriver {
 }
 
 /** 정렬한 결과의 앞 n 행 — 11g 에는 FETCH FIRST 가 없어 ROWNUM 으로 감싼다(12c 이상도 같다). n 은 '1' 이나 바인드 이름 */
+/** 실행 기록(gv$ — RAC 면 모든 노드, 같은 SQL 은 sql_id 로 합친다)에서 볼 문장: 사용자 SQL 만, 이 계정이 낸 것은 뺀다 */
+const RECORDED = `executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID`
+
 export const firstRows = (sql: string, n: string): string => `SELECT * FROM (${sql}) WHERE ROWNUM <= ${n}`
 
-/** oracle://user:pass@host:1521/service → 접속 설정 */
+/** 노드가 여럿일 때 한 노드에 TCP 로 붙기를 기다리는 초 — 기본 20초면 죽은 노드에서 도구 제한 시간이 먼저 끝난다 */
+const NODE_CONNECT_SECONDS = 3
+
+/** oracle://user:pass@host:1521/service → 접속 설정. host 가 쉼표 목록(RAC 노드)이면 Easy Connect 가 앞에서부터 붙어 본다 */
 export function oracleConfig(url: string): { user: string; password: string; connectString: string } {
   const parsed = new URL(url)
   const service = parsed.pathname.replace(/^\//, '')
   if (!parsed.username || !parsed.hostname || !service) throw new Error('DATABASE_URL must look like oracle://user:password@host:1521/service')
-  return { user: decodeURIComponent(parsed.username), password: decodeURIComponent(parsed.password), connectString: `${parsed.hostname}:${parsed.port || '1521'}/${service}` }
+  const nodes = parsed.hostname.includes(',') ? `?transport_connect_timeout=${NODE_CONNECT_SECONDS}` : ''
+  return { user: decodeURIComponent(parsed.username), password: decodeURIComponent(parsed.password), connectString: `${parsed.hostname}:${parsed.port || '1521'}/${service}${nodes}` }
 }
 
 const n = (value: unknown): number | undefined => (value === null || value === undefined ? undefined : Number(value))
@@ -237,11 +244,10 @@ export class OracleAdapter implements Adapter {
 
   async topQueries(by: TopBy, limit: number): Promise<TopQuery[]> {
     const connection = await this.db()
-    const order = { elapsed: 'elapsed_time / GREATEST(executions, 1)', total: 'elapsed_time', cpu: 'cpu_time', executions: 'executions' }[by]
+    const order = { elapsed: 'SUM(elapsed_time) / GREATEST(SUM(executions), 1)', total: 'SUM(elapsed_time)', cpu: 'SUM(cpu_time)', executions: 'SUM(executions)' }[by]
     const result = await connection.execute(
-      firstRows(`SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, cpu_time / 1000 FROM v$sqlarea
-       WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
-         AND sql_text NOT LIKE '%OPT_DYN_SAMP%' ORDER BY ${order} DESC`, ':n'),
+      firstRows(`SELECT MAX(DBMS_LOB.SUBSTR(sql_fulltext, 300, 1)), SUM(executions), SUM(elapsed_time) / 1000, SUM(cpu_time) / 1000 FROM gv$sqlarea
+       WHERE ${RECORDED} AND sql_text NOT LIKE '%OPT_DYN_SAMP%' GROUP BY sql_id ORDER BY ${order} DESC`, ':n'),
       { n: limit },
     )
     return (result.rows ?? []).map(([sql, executions, totalMs, cpuMs]) => ({
@@ -321,10 +327,9 @@ export class OracleAdapter implements Adapter {
     if (!row) return undefined
     const [owner, name] = row
     const queries = await connection.execute(
-      firstRows(`SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, command_type FROM v$sqlarea
-       WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
-         AND DBMS_LOB.INSTR(UPPER(sql_fulltext), :t) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
-       ORDER BY elapsed_time DESC`, ':n'),
+      firstRows(`SELECT MAX(DBMS_LOB.SUBSTR(sql_fulltext, 300, 1)), SUM(executions), SUM(elapsed_time) / 1000, MAX(command_type) FROM gv$sqlarea
+       WHERE ${RECORDED} AND DBMS_LOB.INSTR(UPPER(sql_fulltext), :t) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
+       GROUP BY sql_id ORDER BY SUM(elapsed_time) DESC`, ':n'),
       { t: String(name), n: limit },
     )
     const writes = await connection
@@ -357,19 +362,19 @@ export class OracleAdapter implements Adapter {
   async captured(fragment: string, limit: number): Promise<CapturedSql[]> {
     const connection = await this.db()
     const found = await connection.execute(
-      firstRows(`SELECT sql_id, DBMS_LOB.SUBSTR(sql_fulltext, 2000, 1), executions, elapsed_time / 1000 FROM v$sqlarea
-       WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
-         AND DBMS_LOB.INSTR(UPPER(sql_fulltext), UPPER(:f)) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
-       ORDER BY elapsed_time DESC`, ':n'),
+      firstRows(`SELECT sql_id, MAX(DBMS_LOB.SUBSTR(sql_fulltext, 2000, 1)), SUM(executions), SUM(elapsed_time) / 1000 FROM gv$sqlarea
+       WHERE ${RECORDED} AND DBMS_LOB.INSTR(UPPER(sql_fulltext), UPPER(:f)) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
+       GROUP BY sql_id ORDER BY SUM(elapsed_time) DESC`, ':n'),
       { f: fragment, n: limit },
     )
     const out: CapturedSql[] = []
     for (const [id, sql, executions, totalMs] of found.rows ?? []) {
-      // 바인드 값은 표본(커서마다 처음 · 약 15분마다) — 첫 자식 커서 것만
+      // 바인드 값은 표본(커서마다 처음 · 약 15분마다) — 모든 노드에서 가장 최근에 잡힌 커서 하나의 것만
       const binds = await connection
         .execute(
-          `SELECT name, position, datatype_string, value_string, TO_CHAR(last_captured, 'YYYY-MM-DD HH24:MI') FROM v$sql_bind_capture
-           WHERE sql_id = :id AND child_number = (SELECT MIN(child_number) FROM v$sql_bind_capture WHERE sql_id = :id) ORDER BY position`,
+          `SELECT name, position, datatype_string, value_string, TO_CHAR(last_captured, 'YYYY-MM-DD HH24:MI') FROM gv$sql_bind_capture
+           WHERE sql_id = :id AND (inst_id, child_number) = (SELECT inst_id, child_number FROM (SELECT inst_id, child_number FROM gv$sql_bind_capture
+             WHERE sql_id = :id ORDER BY last_captured DESC NULLS LAST, inst_id, child_number) WHERE ROWNUM = 1) ORDER BY position`,
           { id },
         )
         .catch(() => undefined)

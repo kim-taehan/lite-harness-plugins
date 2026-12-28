@@ -44,6 +44,11 @@ describe('connectionSlots', () => {
     expect(connectionSlots(first)).toEqual([{ index: 1, name: '연결 1', url: 'oracle://acct:p%40ss@db.local:1522/FREEPDB1', missing: [] }])
   })
 
+  it('RAC 노드 여럿 — 호스트 칸의 쉼표 목록은 공백을 걷어 그대로 주소에 싣는다', () => {
+    const slots = connectionSlots({ SQL_TUNING_HOST: ' 10.0.0.1 , 10.0.0.2 ,', SQL_TUNING_PORT: '1531', SQL_TUNING_SERVICE: 'SVC', SQL_TUNING_USER: 'acct', SQL_TUNING_PASSWORD: 'x' })
+    expect(slots[0]?.url).toBe('oracle://acct:x@10.0.0.1,10.0.0.2:1531/SVC')
+  })
+
   it('연결 2~ 는 아이디가 있을 때만, 주소 칸이 비면 연결 1 의 주소(포트 포함)를 물려받는다 — 같은 DB 의 다른 계정', () => {
     const slots = connectionSlots({ ...first, SQL_TUNING_NAME: '계정계', SQL_TUNING_CONN2_NAME: '정보계', SQL_TUNING_CONN2_USER: 'info', SQL_TUNING_CONN2_PASSWORD: 'x', SQL_TUNING_CONN2_SCHEMA: 'DW', SQL_TUNING_CONN3_NAME: '빈 칸' })
     expect(slots.map((slot) => slot.name)).toEqual(['계정계', '정보계'])
