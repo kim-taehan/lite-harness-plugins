@@ -19,7 +19,7 @@ const DIR = '/work/a'
 type Reply = { ok: true; value: unknown } | { ok: false; code: string }
 
 function start(calls: Record<string, (params: unknown, options: { directory?: string }) => unknown> = {}) {
-  const fake = createFakeHost({ id: 'sql-tuning', scope: 'project', events: ['project.filesChanged'], calls })
+  const fake = createFakeHost({ id: 'sql-tuning', scope: 'project', calls })
   fake.enableProject(DIR)
   fake.mount(createService as never)
   const call = (name: string, params?: unknown) => fake.call(name, params, { directory: DIR }) as Promise<Reply>
@@ -42,9 +42,10 @@ describe('manifest ↔ 서비스', () => {
     expect(status).toContain("name: 'server_status'")
   })
 
-  it('패널은 비밀 값을 읽지 않는다 — 비밀은 secret 칸 + ${secret:} 로 서버에만 간다', () => {
-    const panel = readFileSync(path.join(here, 'index.html'), 'utf8')
-    expect(panel).not.toMatch(/secrets\./)
+  it('패널 · 서비스 · 설정 화면은 비밀 값을 읽지 않는다 — 비밀은 secret 칸 + ${secret:} 로 서버에만 간다', () => {
+    for (const file of ['index.html', 'service/index.mjs', 'settings.html', 'settings-url.js']) {
+      expect(readFileSync(path.join(here, file), 'utf8'), file).not.toMatch(/secrets\./)
+    }
   })
 
   it('MCP 서버 env 의 자리표시는 설정 칸과 맞고 비밀번호는 secret 로만 간다', () => {
@@ -76,7 +77,9 @@ describe('manifest ↔ 서비스', () => {
 
   it('설정 페이지는 플러그인 폴더에 있고 바깥 스크립트 · 서비스 호출 없이 앱 통로(settings.*)만 쓴다', () => {
     const page = readFileSync(path.join(here, 'settings.html'), 'utf8')
-    expect(page).not.toMatch(/<script[^>]+src=|<link[^>]+href=["']https?:/)
+    // 스크립트는 같은 폴더의 settings-url.js 하나만(URL 한 줄 해석)
+    expect(page.match(/<script[^>]+src="[^"]*"/g)).toEqual(['<script src="settings-url.js"'])
+    expect(page).not.toMatch(/<link[^>]+href=["']https?:/)
     expect(page).not.toMatch(/service\.call|secrets\./)
     for (const method of ['settings.change', 'settings.check', 'settings.resize', 'settings.init']) expect(page).toContain(method)
     // 칸 키는 manifest 와 같은 규칙(연결 1 은 옛 키, 2~ 는 conn<N>_)
@@ -89,15 +92,6 @@ describe('service', () => {
     const { fake } = start()
     expect(fake.mcpServers()).toHaveLength(1)
     expect(fake.mcpServers()[0]).toMatchObject({ command: 'server/sql-tuning.mjs', idleMs: 600000 })
-  })
-
-  it('결과서 폴더(sql-tuning-reports)의 파일이 바뀌면 그 프로젝트 패널에 reports 소식을 보내고, 다른 파일 소식은 거른다', async () => {
-    const { fake } = start()
-    await fake.emit('project.filesChanged', { directory: DIR, paths: ['src/Main.java', 'pom.xml'] })
-    expect(fake.pushes().filter((p) => p.event === 'service.reports')).toHaveLength(0)
-    await fake.emit('project.filesChanged', { directory: DIR, paths: ['sql-tuning-reports/20261110-090333/meta.json'] })
-    await fake.emit('project.filesChanged', { directory: DIR, paths: [], truncated: true })
-    expect(fake.pushes().filter((p) => p.event === 'service.reports')).toHaveLength(2)
   })
 
   it('deleteReport — 패널 전용 서버 도구 delete_report 를 mcp.call 로 부르고 오류 코드를 값에 실어 돌려준다', async () => {

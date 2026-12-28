@@ -3,20 +3,25 @@
 // 안전: 비밀번호 · 접속 주소 · 호스트 · 계정은 넣지 않고(scrub), 바인드 값 중 문자열은 길이만(maskBind), 데이터 행은 받지 않는다(compare 의 행 수 · 체크섬 · 시간만).
 // 시안: scratchpad sql-tuning-report.html — CSS 와 마크업을 그대로 옮기고, 코드 비교(diff)는 시안처럼 AI 가 HTML 을 짜지 않고 두 SQL 에서 서버가 만든다.
 
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { redact } from './guard.ts'
 
 /** 글 하나(SQL · 실행계획)의 상한 — 넘으면 잘라 표시하고 알린다 */
 export const MAX_TEXT = 200 * 1024
 const MAX_SHORT = 2000
-export const REPORT_DIR = 'sql-tuning-reports'
+/** 결과서 폴더 — 표준 29번: 프로젝트 안 파일은 .litecode/plugins/<id>/ 아래에만(플러그인을 지우면 앱이 통째로 지운다) */
+export const REPORT_DIR = '.litecode/plugins/sql-tuning/reports'
+/** 0.17 까지 결과서를 쓰던 자리 — 다음 결과서를 쓸 때 REPORT_DIR 로 옮긴다 */
+export const OLD_REPORT_DIR = 'sql-tuning-reports'
 
-export type Verdict = 'ok' | 'hold'
+/** ok = 고친 SQL 을 쓴다 · hold = 고친 SQL 이 틀렸다(결과가 다름 · 나빠진 조합) · keep = 원래 SQL 을 그대로 둔다(바꿀 만큼 나아지지 않음) */
+export type Verdict = 'ok' | 'hold' | 'keep'
 export type Level = 'low' | 'medium' | 'high' | 'unknown'
 export type RuleStatus = 'applied' | 'already' | 'failed' | 'not_fixed'
 export interface PlanSide { op: string; detail?: string }
-export interface RunSide { rows: number; checksum: string; ms: number }
+/** buffers — compare 가 찍은 논리 읽기(블록). Oracle 판단의 첫 기준 */
+export interface RunSide { rows: number; checksum: string; ms: number; buffers?: number; disk?: number; pgaKb?: number; tempKb?: number }
 export type ComboResult = 'better' | 'same' | 'worse'
 /** 동적 쿼리 조건 조합 하나의 전후 결과 — compare 세트와 별개로 조합마다 한 줄 */
 export interface Combination { label: string; result: ComboResult; note?: string }
@@ -46,7 +51,7 @@ export interface ReportInput {
   diff_note?: string
   /** 결론 한 문장 — 결과서 맨 위 */
   conclusion: string
-  /** 원인 — 한 줄에 한 가지, 3개까지. hold 면 필수 */
+  /** 원인 — 한 줄에 한 가지, 3개까지. hold · keep 이면 필수 */
   causes?: string[]
   /** 시도한 것 — 단계마다 한 줄. structure(분리 · 구조 검토)는 늘 있다 */
   tried: Tried[]
@@ -57,7 +62,8 @@ export interface ReportInput {
   plan_full?: { before: string; after: string }
   compare: CompareSet[]
   combinations?: Combination[]
-  index?: { ddl: string; write_load: { level: Level; note: string }; other_queries: { level: Level; note: string }; effect_verified: boolean; effect_note?: string }
+  /** for — 어느 SQL 을 위한 인덱스인가. hold 면 꼭 적고, 'original' 만 남는다 */
+  index?: { ddl: string; for?: 'original' | 'rewrite'; write_load: { level: Level; note: string }; other_queries: { level: Level; note: string }; effect_verified: boolean; effect_note?: string }
   standard?: { file: string; rules_total?: number }
   rules?: { id: string; text: string; status: RuleStatus; where?: string }[]
   limits?: string[]
@@ -68,6 +74,10 @@ export interface ReportInput {
 export type Parsed = { ok: true; input: ReportInput; notices: string[] } | { ok: false; error: string }
 
 // ── 입력 검사 ─────────────────────────────────────────────────────────────────
+
+/** 설명 글에 섞이면 안 되는 문자 — 사내 모델이 아랍 문자 · 한자 · 가나 등을 섞어 쓰는 일이 있다. SQL · 실행계획 · 파일 이름 칸은 보지 않는다 */
+const FOREIGN = /[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF]+/
+const CODE_KEYS = new Set(['original_sql', 'candidate_sql', 'before', 'after', 'ddl', 'checksum', 'code', 'file', 'op', 'detail'])
 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -82,6 +92,11 @@ class Check {
     }
     if (typeof value !== 'string') {
       this.errors.push(`${at}${key} must be a string`)
+      return undefined
+    }
+    const foreign = CODE_KEYS.has(key) ? null : FOREIGN.exec(value)
+    if (foreign) {
+      this.errors.push(`${at}${key} contains characters that are neither Korean nor English ("${foreign[0]}") — rewrite it in Korean`)
       return undefined
     }
     if (value.length > max) {
@@ -150,6 +165,8 @@ class Check {
     if ([...text].length > LINE_MAX) problems.push(`${[...text].length} characters (at most ${LINE_MAX})`)
     if (/[\r\n]/.test(text)) problems.push('a line break')
     if (/\*\*|__|^#{1,6}\s|^[-*+]\s|^\d+[.)]\s|\[[^\]]*\]\([^)]*\)/.test(text)) problems.push('markdown (**bold**, headings, list marks or links)')
+    const foreign = FOREIGN.exec(text)
+    if (foreign) problems.push(`characters that are neither Korean nor English ("${foreign[0]}")`)
     if (problems.length) {
       this.errors.push(`${at} has ${problems.join(' and ')} — write one short plain sentence: one thing per line, plain Korean words instead of jargon, each number once, backticks only around names`)
       return undefined
@@ -200,7 +217,11 @@ function runSide(c: Check, o: Record<string, unknown>, key: string, at: string):
   const rows = c.num(side, 'rows', `${at}${key}.`, true)
   const ms = c.num(side, 'ms', `${at}${key}.`, true)
   const checksum = c.str(side, 'checksum', `${at}${key}.`, true, 100)
-  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum }
+  const buffers = c.num(side, 'buffers', `${at}${key}.`, false)
+  const disk = c.num(side, 'disk', `${at}${key}.`, false)
+  const pgaKb = c.num(side, 'pga_kb', `${at}${key}.`, false)
+  const tempKb = c.num(side, 'temp_kb', `${at}${key}.`, false)
+  return rows === undefined || ms === undefined || checksum === undefined ? undefined : { rows, ms, checksum, ...(buffers !== undefined && { buffers }), ...(disk !== undefined && { disk }), ...(pgaKb !== undefined && { pgaKb }), ...(tempKb !== undefined && { tempKb }) }
 }
 
 function planSide(c: Check, o: Record<string, unknown>, key: string, at: string): PlanSide | undefined {
@@ -214,7 +235,7 @@ function planSide(c: Check, o: Record<string, unknown>, key: string, at: string)
 /** 도구 인자 → 결과서 입력. 빠진 · 틀린 칸은 한꺼번에 알려 준다 */
 export function parseReport(args: Record<string, unknown>): Parsed {
   const c = new Check()
-  const verdict = c.oneOf(args, 'verdict', '', ['ok', 'hold'], true)
+  const verdict = c.oneOf(args, 'verdict', '', ['ok', 'hold', 'keep'], true)
   const target = c.str(args, 'target', '', true, 300)
   const db = c.oneOf(args, 'db', '', ['oracle'], true)
   const original = c.str(args, 'original_sql', '', true, MAX_TEXT)
@@ -240,7 +261,7 @@ export function parseReport(args: Record<string, unknown>): Parsed {
   })
 
   const conclusion = c.line(args['conclusion'], 'conclusion')
-  const causes = c.lines(args, 'causes', verdict === 'hold', 3)
+  const causes = c.lines(args, 'causes', verdict === 'hold' || verdict === 'keep', 3)
   const next = c.lines(args, 'next', false, 3)
   const tried: Tried[] = []
   ;(c.list(args, 'tried', '', true, TRY_STEPS.length) ?? []).forEach((item, at) => {
@@ -301,8 +322,9 @@ export function parseReport(args: Record<string, unknown>): Parsed {
     const otherNote = other && c.str(other, 'note', 'index.other_queries.', true, 1000)
     if (typeof index['effect_verified'] !== 'boolean') c.errors.push('index.effect_verified is required (true only when you measured the effect)')
     const effectNote = c.str(index, 'effect_note', 'index.', false, 1000)
+    const forWhat = c.oneOf(index, 'for', 'index.', ['original', 'rewrite'], false)
     if (ddl && loadLevel && loadNote && otherLevel && otherNote && typeof index['effect_verified'] === 'boolean') {
-      input.index = { ddl, write_load: { level: loadLevel, note: loadNote }, other_queries: { level: otherLevel, note: otherNote }, effect_verified: index['effect_verified'], ...(effectNote && { effect_note: effectNote }) }
+      input.index = { ddl, write_load: { level: loadLevel, note: loadNote }, other_queries: { level: otherLevel, note: otherNote }, effect_verified: index['effect_verified'], ...(forWhat && { for: forWhat }), ...(effectNote && { effect_note: effectNote }) }
     }
   }
   const standard = c.obj(args, 'standard', '', false)
@@ -331,17 +353,35 @@ export function parseReport(args: Record<string, unknown>): Parsed {
 
   if (verdict === 'ok' && sets.some((set) => !same(set))) c.errors.push("verdict is 'ok' but a compare set returned different rows or checksum — use 'hold' and say why in causes")
   if (verdict === 'ok' && combinations.some((item) => item.result === 'worse')) c.errors.push("verdict is 'ok' but a condition combination got worse — use 'hold', or change the fix and run it again")
+  if (verdict === 'ok' && sets.length > 0 && sets.every(same)) {
+    const { gain, costs } = judgeGain(compareMetrics(sets))
+    if (!gain) c.errors.push(`verdict is 'ok' but the candidate is not clearly faster (time or buffers must drop by ${GAIN.ratio * 100}% or more, beyond ${GAIN.ms} ms / ${GAIN.buffers} buffers) — use 'keep' and say why in causes: keeping the original SQL is a valid answer`)
+    if (costs.length) c.errors.push(`verdict is 'ok' but the candidate pays for it with ${costs.join(', ')} — use 'keep' and say why in causes, or find a fix without that cost`)
+  }
+  if (verdict === 'keep' && sets.some((set) => !same(set))) c.errors.push("verdict is 'keep' but a compare set returned different rows or checksum — use 'hold' (the candidate is wrong) and say why in causes")
+  if (verdict === 'hold' && input.index && !input.index.for) c.errors.push("index.for is required when verdict is 'hold' — 'original' if the index is for the original SQL (it is kept), 'rewrite' if it is for the held candidate (it is left out)")
   if (c.errors.length) return { ok: false, error: `report input is not valid:\n- ${c.errors.join('\n- ')}\nFill the fields from the tool results (compare, explain, impact_check); do not guess.` }
 
-  if (verdict === 'hold' && input.index) {
+  if (verdict === 'hold' && input.index?.for === 'rewrite') {
     delete input.index
     c.notices.push('index was left out because the verdict is hold — no index proposal is made for an unconfirmed rewrite.')
+  }
+  if (verdict === 'ok' && input.index && !input.index.effect_verified) {
+    delete input.index
+    c.notices.push('index was left out — the rewrite already clears the success bar and the index effect was not measured. Stop at the rewrite; propose an index in a separate run only if it is still needed.')
   }
   return { ok: true, input: { verdict: verdict!, target: target!, db: db!, original_sql: original!, candidate_sql: candidate!, compare: sets, ...(combinations.length > 0 && { combinations }), conclusion: conclusion!, tried, ...(causes && { causes }), ...(next && { next }), ...input }, notices: c.notices }
 }
 
 // ── 지우기 · 이스케이프 ───────────────────────────────────────────────────────
 
+/** 이스케이프한 AI 글의 `코드` · **굵게** → 태그. 코드 안의 ** 는 그대로 둔다 */
+export function inlineMarks(escaped: string): string {
+  return escaped
+    .split(/(`[^`]+`)/g)
+    .map((part) => (/^`[^`]+`$/.test(part) ? `<code>${part.slice(1, -1)}</code>` : part.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>')))
+    .join('')
+}
 export const esc = (text: string): string => text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const HIDDEN = '‹숨김›'
@@ -501,7 +541,7 @@ article{max-width:920px;margin:12px auto 40px;background:var(--sheet);border-rad
 .ruling{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .ruling .chip{position:relative;top:-2px}
 .concl{flex:1 1 320px;font-size:18px;line-height:1.4;font-weight:650;letter-spacing:-.012em;text-wrap:balance;overflow-wrap:anywhere}
-.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--rule);padding-top:12px;margin:0}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));border-top:1px solid var(--rule);padding-top:12px;margin:0}
 .nums div{display:grid;gap:1px;align-content:start;padding:0 16px;min-width:0}
 .nums div:first-child{padding-left:0}
 .nums div+div{box-shadow:inset 1px 0 0 var(--rule)}
@@ -684,7 +724,52 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
 `
 
 const fmt = (n: number): string => n.toLocaleString('en-US')
-const pct = (from: number, to: number): number => (from === 0 ? 0 : Math.round(((from - to) / from) * 100))
+/** 줄어든 비율(%) — 남은 것이 있는데 100 으로 반올림되면 소수 한 자리(99.7), 0 이 됐을 때만 100 */
+export const pct = (from: number, to: number): number => {
+  if (from === 0) return 0
+  const drop = ((from - to) / from) * 100
+  return to > 0 && drop >= 99 ? Math.min(Math.round(drop * 10) / 10, 99.9) : Math.round(drop)
+}
+/** 중앙값 — 짝수 개면 가운데 두 값의 평균. step 단위로 반올림한다(시간은 0.1ms, 블록은 1) */
+export const median = (values: number[], step = 1): number => {
+  const sorted = [...values].sort((x, y) => x - y)
+  const mid = Math.floor(sorted.length / 2)
+  const value = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+  // 0.1 을 곱하면 0.6000000000000001 이 되므로 1 보다 작은 단위는 나눠서 돌린다
+  const units = Math.round(value / step)
+  return step < 1 ? units / Math.round(1 / step) : units * step
+}
+export interface Metric { before: number; after: number }
+/** 원래 → 고친 SQL 의 지표 — 시간은 늘 있고, 나머지는 모든 바인드 묶음에 있을 때만 */
+export interface Metrics { ms: Metric; buffers?: Metric; disk?: Metric; pgaKb?: Metric; tempKb?: Metric }
+export function compareMetrics(sets: CompareSet[]): Metrics {
+  const of = (key: 'buffers' | 'disk' | 'pgaKb' | 'tempKb'): Metric | undefined =>
+    sets.every((set) => set.original[key] !== undefined && set.candidate[key] !== undefined)
+      ? { before: median(sets.map((set) => set.original[key]!)), after: median(sets.map((set) => set.candidate[key]!)) }
+      : undefined
+  const [buffers, disk, pgaKb, tempKb] = [of('buffers'), of('disk'), of('pgaKb'), of('tempKb')]
+  return {
+    ms: { before: median(sets.map((set) => set.original.ms), 0.1), after: median(sets.map((set) => set.candidate.ms), 0.1) },
+    ...(buffers && { buffers }), ...(disk && { disk }), ...(pgaKb && { pgaKb }), ...(tempKb && { tempKb }),
+  }
+}
+/** 고친 SQL 을 "성공"으로 받는 기준 — 시간이나 읽은 블록이 이만큼 줄고, 오차(5ms · 100블록)를 넘어야 한다. 스킬의 기준과 같다 */
+export const GAIN = { ratio: 0.2, ms: 5, buffers: 100 }
+/** 나아졌는가(gain)와, 그 대가로 크게 늘어난 것(costs — 블록 · 디스크 10% 넘게, Temp 가 새로 생기거나 10% 넘게, PGA 2배 넘게 · 1MB 이상) */
+export function judgeGain(metrics: Metrics): { gain: boolean; costs: string[] } {
+  const dropped = (metric: Metric | undefined, floor: number): boolean => !!metric && metric.before - metric.after >= floor && metric.before - metric.after >= metric.before * GAIN.ratio
+  const grew = (metric: Metric | undefined, floor: number): boolean => !!metric && metric.after - metric.before > floor && metric.after > metric.before * 1.1
+  const { buffers, disk, pgaKb, tempKb } = metrics
+  const costs = [
+    grew(buffers, GAIN.buffers) && `more buffers (${buffers!.before} -> ${buffers!.after})`,
+    grew(disk, GAIN.buffers) && `more disk reads (${disk!.before} -> ${disk!.after})`,
+    tempKb && tempKb.after > tempKb.before && (tempKb.before === 0 || tempKb.after > tempKb.before * 1.1) && `temp spill (${tempKb.before} -> ${tempKb.after} KB)`,
+    pgaKb && pgaKb.after > pgaKb.before * 2 && pgaKb.after - pgaKb.before >= 1024 && `more PGA (${pgaKb.before} -> ${pgaKb.after} KB)`,
+  ].filter((cost): cost is string => typeof cost === 'string')
+  return { gain: dropped(metrics.ms, GAIN.ms) || dropped(buffers, GAIN.buffers), costs }
+}
+/** KB → 사람이 읽는 크기 */
+const size = (kb: number): string => (kb === 0 ? '0' : kb >= 1024 ? `${fmt(Math.round((kb / 1024) * 10) / 10)}MB` : `${fmt(kb)}KB`)
 const pad = (value: number): string => String(value).padStart(2, '0')
 const DB_LABEL = { oracle: 'Oracle' } as const
 const LEVEL: Record<Level, [string, string]> = { low: ['낮음', 'ok'], medium: ['보통', 'warn'], high: ['높음', 'bad'], unknown: ['확인 못 함', 'off'] }
@@ -706,6 +791,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const hide = context.hide ?? []
   const clean = (text: string): string => esc(scrub(text, hide))
   const ok = input.verdict === 'ok'
+  const keep = input.verdict === 'keep'
   const dbName = DB_LABEL[input.db]
   const differing = input.compare.filter((set) => !same(set))
   const sameCount = input.compare.length - differing.length
@@ -739,12 +825,22 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     const [cls, sub, tone] = after < before ? ['', `${pct(before, after)}% 줄어듦`, 'ok'] : after > before ? ['up', '오히려 늘어남', 'warn'] : ['', '같음', '']
     return `<div><dt>비용 (예상)</dt><dd><span class="was">${fmt(before)}</span> <span class="arrow">→</span> <span class="${cls}">${fmt(after)}</span></dd><span class="sub ${tone}">${sub}</span></div>`
   })()
+  // 같은 대표 세트의 다른 측정값 — 읽은 블록(Oracle 판단의 첫 기준) · 디스크 · PGA · Temp. compare 가 찍지 않았으면(권한 없음 · 옛 결과) 칸을 뺀다
+  const measured = (label: string, key: 'buffers' | 'disk' | 'pgaKb' | 'tempKb', show: (value: number) => string): string => {
+    const [before, after] = [pick?.original[key], pick?.candidate[key]]
+    if (before === undefined || after === undefined) return ''
+    const change = before === after ? '변화 없음' : before === 0 ? '새로 생김' : Math.abs(after - before) / before < 0.05 ? '차이 없음(5% 안)' : after < before ? `${pct(before, after)}% 줄어듦` : `${Math.round(((after - before) / before) * 100)}% 늘어남`
+    const tone = after > before && change !== '차이 없음(5% 안)' ? 'warn' : ok && after < before && change !== '차이 없음(5% 안)' ? 'ok' : ''
+    return `<div><dt>${label}</dt><dd><span class="was">${show(before)}</span> <span class="arrow">→</span> ${show(after)}</dd><span class="sub ${tone}">${change}</span></div>`
+  }
+  const blockCell = measured('읽은 블록', 'buffers', fmt)
+  const moreCells = `${measured('디스크 읽기', 'disk', fmt)}${measured('PGA (정렬 · 해시)', 'pgaKb', size)}${measured('Temp 사용', 'tempKb', size)}`
   const resultCell = `<div><dt>결과 일치</dt><dd class="${differing.length ? 'bad' : ''}">${sameCount} / ${input.compare.length} <small>바인드</small></dd><span class="sub ${differing.length ? 'bad' : 'ok'}">${differing.length ? `${differing.length}개에서 행 수 · 체크섬이 다름` : '행 수 · 체크섬 모두 같음'}</span></div>`
   /** 요약 한 줄 — 이스케이프한 뒤 `이름` 만 코드 모양으로 */
   const inline = (text: string): string => clean(text).replace(/`([^`]+)`/g, '<code>$1</code>')
   const summary = `<section class="sum" aria-label="결론">
-    <div class="ruling">${ok ? '<span class="chip ok">개선 성공</span>' : '<span class="chip warn">적용 보류</span>'}<p class="concl">${inline(input.conclusion)}</p></div>
-    <dl class="nums">${resultCell}${timeCell}${costCell}</dl>
+    <div class="ruling">${ok ? '<span class="chip ok">개선 성공</span>' : keep ? '<span class="chip off">원래 SQL 유지</span>' : '<span class="chip warn">적용 보류</span>'}<p class="concl">${inline(input.conclusion)}</p></div>
+    <dl class="nums">${resultCell}${timeCell}${blockCell}${costCell}</dl>${moreCells ? `<dl class="nums more">${moreCells}</dl>` : ''}
   </section>`
   const points = (id: string, title: string, items: string[] | undefined, cls = ''): string =>
     items?.length ? `<section class="blk" aria-labelledby="${id}"><h2 class="bh" id="${id}">${title}</h2><ul class="pts ${cls}">${items.map((item) => `<li>${inline(item)}</li>`).join('')}</ul></section>` : ''
@@ -765,10 +861,10 @@ export function renderReport(input: ReportInput, context: RenderContext): string
       return `<tr class="${row.kind}">${left}<td class="g"></td>${right}</tr>`
     })
     .join('')
-  const diff = `<section class="sec long" aria-labelledby="s3"><div class="h"><h2 id="s3"><span class="no">01</span>고쳐 쓴 SQL</h2><span class="meta">${ok ? '' : '<span class="chip warn">적용 보류</span> '}${changed ? `바뀐 곳 ${changed}줄 (색 · +/− 표시)` : '바뀐 곳 없음'}</span></div>
-    <div class="cols"><span>원래 <span class="chip off">전</span></span><span>고친 SQL <span class="chip ${ok ? 'ok' : 'warn'}">후</span></span></div>
+  const diff = `<section class="sec long" aria-labelledby="s3"><div class="h"><h2 id="s3"><span class="no">01</span>고쳐 쓴 SQL</h2><span class="meta">${ok ? '' : keep ? '<span class="chip off">적용 안 함</span> ' : '<span class="chip warn">적용 보류</span> '}${changed ? `바뀐 곳 ${changed}줄 (색 · +/− 표시)` : '바뀐 곳 없음'}</span></div>
+    <div class="cols"><span>원래 <span class="chip off">전</span></span><span>고친 SQL <span class="chip ${ok ? 'ok' : keep ? 'off' : 'warn'}">후</span></span></div>
     <table class="diff" aria-label="원래 SQL 과 고친 SQL 비교"><colgroup><col style="width:30px"><col style="width:16px"><col><col style="width:10px"><col style="width:30px"><col style="width:16px"><col></colgroup><tbody>${diffBody}</tbody></table>
-    ${input.diff_note ? `<p class="note">${clean(input.diff_note)}</p>` : ''}</section>`
+    ${input.diff_note ? `<p class="note">${inlineMarks(clean(input.diff_note))}</p>` : ''}</section>`
 
   const plan = input.plan ?? []
   const planRows = plan
@@ -795,7 +891,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
       const diffRows = set.original.rows - set.candidate.rows
       const plus = (side: RunSide): string => `${fmt(side.rows)}${set.partial ? '+' : ''}`
       return `<tr class="${eq ? '' : 'differ'}"><td class="set"><b>바인드 ${at + 1} · ${clean(maskLabel(set.label, set.binds))}</b><span>${clean(maskBinds(set.binds))}</span></td>
-      <td data-k="원래 행 수">${plus(set.original)}</td><td class="sum" data-k="원래 체크섬">${clean(set.original.checksum)}</td><td data-k="원래 시간">${fmt(set.original.ms)} ms</td>
+      <td data-k="원래 행 수">${plus(set.original)}</td><td class="sum" data-k="원래 체크섬">${clean(set.original.checksum)}</td><td data-k="원래 시간">${fmt(set.original.ms)} ms${set.original.buffers !== undefined ? `<small>${fmt(set.original.buffers)} 블록</small>` : ''}</td>
       <td class="sep after ${eq ? '' : 'rowsdiff'}" data-k="고친 행 수">${plus(set.candidate)}${diffRows === 0 ? '' : `<small>${diffRows > 0 ? '−' : '+'}${fmt(Math.abs(diffRows))}행</small>`}</td><td class="sum ${eq ? '' : 'diffsum'}" data-k="고친 체크섬">${clean(set.candidate.checksum)}</td><td class="after" data-k="고친 시간">${fmt(set.candidate.ms)} ms<small>${set.candidate.ms <= set.original.ms ? `${pct(set.original.ms, set.candidate.ms)}% 빨라짐` : `${pct(set.candidate.ms, set.original.ms)}% 느려짐`}</small></td>
       <td class="v sep">${eq ? '<span class="chip ok">✓ 같음</span>' : '<span class="chip bad">✕ 다름</span>'}</td></tr>`
     })
@@ -808,12 +904,12 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const cmp = `<section class="sec long" aria-labelledby="s5"><div class="h"><h2 id="s5"><span class="no">03</span>결과 동일 확인</h2><span class="meta">바인드 값 ${input.compare.length}개로 원래 · 고친 SQL 을 실제로 실행 (compare)</span></div>
     ${comboTable}<table class="cmp"><thead><tr class="g"><th class="set" rowspan="2" style="text-align:left">바인드 값</th><th colspan="3">원래</th><th colspan="3" class="sep">고친 SQL</th><th rowspan="2" class="sep">결과</th></tr>
       <tr class="s"><th>행 수</th><th>체크섬</th><th>시간</th><th class="sep">행 수</th><th>체크섬</th><th>시간</th></tr></thead><tbody>${cmpRows}</tbody></table>
-    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간만 기록합니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p></section>`
+    <p class="cmp-foot"><span>행 수 · 체크섬 · 걸린 시간 · 읽은 블록 · 디스크 · PGA · Temp 만 기록합니다. 모두 데우기 뒤 반복 실행의 중앙값이라, 디스크 읽기가 0 이면 캐시에서 다 읽었다는 뜻입니다. <b style="color:var(--ink-2);font-weight:600">데이터 행은 이 결과서에 담지 않습니다.</b></span><span>바인드 값 중 문자열은 길이만 적었습니다.</span>${partial ? '<span>행 수 뒤의 + 는 행 수 상한까지만 읽었다는 뜻입니다.</span>' : ''}</p></section>`
 
   const indexSec = (): string => {
     const i = input.index
     if (!i) {
-      const why = ok ? 'SQL 을 고치는 것만으로 충분했습니다. 인덱스 변경은 제안하지 않습니다.' : 'SQL 의 결과가 아직 확정되지 않았습니다. 고친 SQL 이 정해진 뒤에 인덱스를 다시 살펴봅니다.'
+      const why = ok ? 'SQL 을 고치는 것만으로 충분했습니다. 인덱스 변경은 제안하지 않습니다.' : keep ? '원래 SQL 을 그대로 두며, 인덱스 변경도 제안하지 않습니다.' : 'SQL 의 결과가 아직 확정되지 않았습니다. 고친 SQL 이 정해진 뒤에 인덱스를 다시 살펴봅니다.'
       return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">04</span>인덱스 제안</h2><span class="meta">제안만 — 실행하지 않음</span></div>
     <div class="empty"><b>이번에는 제안이 없습니다</b><p>${why}</p></div></section>`
     }
@@ -821,7 +917,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     const effect = i.effect_verified
       ? `<div class="r"><div class="k">예상 효과<span class="chip ok">확인함</span></div><p class="t">${clean(i.effect_note ?? '')}</p></div>`
       : `<div class="r"><div class="k">예상 효과<span class="chip off">확인 못 함</span></div><p class="t">${clean(i.effect_note ?? '만들기 전이라 실행계획으로 효과를 확인하지 못했습니다.')}</p></div>`
-    return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">04</span>인덱스 제안</h2><span class="meta">영향 확인(impact_check)까지 한 결과</span></div>
+    return `<section class="sec" aria-labelledby="s6"><div class="h"><h2 id="s6"><span class="no">04</span>인덱스 제안</h2><span class="meta">${ok ? '' : '<span class="chip off">원래 SQL 기준</span> '}영향 확인(impact_check)까지 한 결과</span></div>
     <div class="ddl"><span class="chip warn">제안만 · 실행하지 않음</span><code>${clean(i.ddl)}</code></div>
     <div class="impact">${row('쓰기 부하', i.write_load.level, i.write_load.note)}${row('기존 쿼리 영향', i.other_queries.level, i.other_queries.note)}${effect}</div></section>`
   }
@@ -851,7 +947,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     `결과 비교는 <b>바인드 값 ${input.compare.length}개</b>로 했습니다. ${ok ? '다른 값에서도 같다는 보장은 아닙니다.' : '같은 값만 골랐다면 차이를 놓쳤을 수 있습니다.'}`,
   ]
   const li = (text: string, html = false): string => `<li>${html ? text : clean(text)}</li>`
-  const unknown = [li('고친 SQL 을 코드에 옮긴 뒤의 동작(코드는 바꾸지 않았습니다)'), ...(input.index ? [li('인덱스를 만든 뒤의 실행계획과 쓰기 속도(제안만 했고 실행하지 않았습니다)')] : []), ...(input.unknown ?? []).map((text) => li(text))]
+  const unknown = [...(keep ? [] : [li('고친 SQL 을 코드에 옮긴 뒤의 동작(코드는 바꾸지 않았습니다)')]), ...(input.index ? [li('인덱스를 만든 뒤의 실행계획과 쓰기 속도(제안만 했고 실행하지 않았습니다)')] : []), ...(input.unknown ?? []).map((text) => li(text))]
   const limitSec = `<section class="sec" aria-labelledby="s9"><div class="h"><h2 id="s9"><span class="no">06</span>한계와 확인하지 못한 것</h2></div>
     <div class="two"><div><h3>한계</h3><ul>${limits.map((text) => li(text, true)).join('')}${(input.limits ?? []).map((text) => li(text)).join('')}${(input.estimates ?? []).map((text) => `<li><span class="chip warn">추정</span> ${clean(text)}</li>`).join('')}</ul></div>
     <div><h3>확인하지 못한 것</h3><ul>${unknown.join('')}</ul></div></div></section>`
@@ -879,7 +975,6 @@ const inside = (root: string, target: string): boolean => {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
 }
 
-/** 프로젝트 폴더 아래 sql-tuning-reports/<시각>/index.html 로 쓰고 프로젝트 기준 경로를 돌려준다. 실제 경로(심볼릭 링크 풀어서)가 프로젝트 밖이면 거절한다 */
 /** 결과서 폴더에 같이 쓰는 작은 요약(meta.json) — 패널의 튜닝 이력 목록이 이것만 읽는다. 비밀 · 접속 정보 · 데이터 행 없음(결과서와 같은 scrub) */
 export interface ReportMeta {
   v: 1
@@ -892,6 +987,8 @@ export interface ReportMeta {
   connection?: string
   verdict: Verdict
   cost?: { before: number; after: number }
+  /** 바인드 묶음들의 중앙값 — 패널의 튜닝 이력 줄. 옛 결과서에는 없다 */
+  metrics?: Metrics
   compare: { sets: number; same: number; partial: number }
   /** 결론 한 문장 — 패널 목록의 보류 이유 줄. 0.16 까지의 meta 는 대신 cause{title,text} 를 가진다(패널이 둘 다 읽는다) */
   conclusion: string
@@ -915,6 +1012,7 @@ export function buildMeta(input: ReportInput, id: string, at: Date, hide: string
     ...(input.connection && { connection: clean(input.connection, 60) }),
     verdict: input.verdict,
     ...(input.cost && { cost: input.cost }),
+    metrics: compareMetrics(input.compare),
     compare: { sets: input.compare.length, same: input.compare.filter(same).length, partial: input.compare.filter((set) => set.partial === true).length },
     conclusion: clean(input.conclusion, 160),
     ...(input.causes?.length && { causes: input.causes.map((text) => clean(text, 160)) }),
@@ -923,11 +1021,43 @@ export function buildMeta(input: ReportInput, id: string, at: Date, hide: string
   }
 }
 
+/** REPORT_DIR 을 마디마다 만든다 — 만들기 전에 마디가 링크이거나 폴더가 아니면 거절한다(링크를 따라 프로젝트 밖에 폴더를 만들지 않게) */
+async function reportBase(root: string): Promise<string> {
+  let dir = root
+  for (const part of REPORT_DIR.split('/')) {
+    dir = path.join(dir, part)
+    const info = await lstat(dir).catch(() => undefined)
+    if (!info) await mkdir(dir).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error })
+    else if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(`${REPORT_DIR} is a link or not a folder — refusing to write there.`)
+  }
+  if ((await realpath(dir)) !== dir) throw new Error(`${REPORT_DIR} resolves outside the project folder — refusing to write there.`)
+  return dir
+}
+
+/** 옛 자리(OLD_REPORT_DIR)의 <시각> 폴더를 REPORT_DIR 로 옮긴다 — 링크 · 이름이 겹치는 것은 두고, 비면 옛 폴더를 지운다. 실패해도 새 결과서 쓰기는 막지 않는다 */
+async function moveOldReports(root: string, base: string): Promise<void> {
+  const old = path.join(root, OLD_REPORT_DIR)
+  const info = await lstat(old).catch(() => undefined)
+  if (!info || info.isSymbolicLink() || !info.isDirectory()) return
+  for (const name of await readdir(old)) {
+    if (!/^\d{8}-\d{6}(-\d+)?$/.test(name)) continue
+    const from = path.join(old, name)
+    const entry = await lstat(from)
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+    const to = path.join(base, name)
+    if (await lstat(to).catch(() => undefined)) continue
+    await rename(from, to)
+  }
+  await rm(path.join(old, '.gitignore-asked'), { force: true })
+  await rmdir(old).catch(() => undefined)
+}
+
+/** 프로젝트 폴더 아래 REPORT_DIR/<시각>/index.html 로 쓰고 프로젝트 기준 경로를 돌려준다 */
+/** 프로젝트 폴더 아래 REPORT_DIR/<시각>/index.html 로 쓰고 프로젝트 기준 경로를 돌려준다 */
 export async function writeReport(cwd: string, html: string, now: Date, meta?: (id: string) => ReportMeta): Promise<string> {
   const root = await realpath(cwd)
-  const base = path.join(root, REPORT_DIR)
-  await mkdir(base, { recursive: true })
-  if (!inside(root, await realpath(base))) throw new Error(`${REPORT_DIR} resolves outside the project folder — refusing to write there.`)
+  const base = await reportBase(root)
+  await moveOldReports(root, base).catch(() => undefined)
   for (let attempt = 0; attempt < 100; attempt++) {
     const dir = path.join(base, attempt ? `${stamp(now)}-${attempt + 1}` : stamp(now))
     try {
@@ -960,7 +1090,7 @@ export async function removeReport(cwd: string, id: string): Promise<string[]> {
   } catch {
     throw new Error(`not-found: there is no ${REPORT_DIR} folder.`)
   }
-  if (!inside(root, baseReal)) throw new Error(`unsafe: ${REPORT_DIR} resolves outside the project folder.`)
+  if (baseReal !== base) throw new Error(`unsafe: ${REPORT_DIR} resolves outside the project folder.`)
   const dir = path.join(baseReal, id)
   let info
   try {

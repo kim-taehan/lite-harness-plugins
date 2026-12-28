@@ -36,7 +36,7 @@
 | 플러그인 | 설정 · 비밀 | `storage` | `host.db` | 프로젝트 파일 | 앱 데이터 폴더 |
 |---|---|---|---|---|---|
 | ui-test (0.7) | 대상 주소 · 브라우저 · 계정 · 비밀번호 · 백엔드 폴더 | 패널 기본값(`prefs`, 프로젝트별) | 시나리오 색인 · 요청 · 수행 · 결과 · 화면 | `.litecode/plugins/ui-test/` 아래 `scenarios/` 시나리오 md · 생성 코드 · 수행 기록(`.history.md`), `_prompt.md`, `reports/` 결과서 · 가이드 · PDF | `projects/<프로젝트 해시>/shots/` 스크린샷 |
-| sql-tuning | DB 연결 정보 · 비밀번호 | — | — | `.litecode/plugins/sql-tuning/reports/<시각>/` 결과서(0.13 까지는 `sql-tuning-reports/` — 옛 결과서는 그 자리에 남음) · `.litecode/sql-standard.md` 사용자가 팀과 공유하는 표준(폴더 밖) | — |
+| sql-tuning | DB 연결 정보 · 비밀번호 | — | — | `.litecode/plugins/sql-tuning/reports/<시각>/` 결과서(0.20 까지는 `sql-tuning-reports/` — 옛 결과서는 그 자리에 남음) · `.litecode/sql-standard.md` 사용자가 팀과 공유하는 표준(폴더 밖) | — |
 | token-pet | — | 빛톨 상태(`state`) | — | — | — |
 | risene-pet | — | 펫 상태(`state`) | — | — | — |
 | tetris | — | 최고 점수(`best`) | — | — | — |

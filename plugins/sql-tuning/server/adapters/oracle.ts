@@ -25,6 +25,9 @@ export interface OracleDriver {
   getConnection(config: { user: string; password: string; connectString: string }): Promise<OracleConnection>
 }
 
+/** 정렬한 결과의 앞 n 행 — 11g 에는 FETCH FIRST 가 없어 ROWNUM 으로 감싼다(12c 이상도 같다). n 은 '1' 이나 바인드 이름 */
+export const firstRows = (sql: string, n: string): string => `SELECT * FROM (${sql}) WHERE ROWNUM <= ${n}`
+
 /** oracle://user:pass@host:1521/service → 접속 설정 */
 export function oracleConfig(url: string): { user: string; password: string; connectString: string } {
   const parsed = new URL(url)
@@ -149,9 +152,9 @@ export class OracleAdapter implements Adapter {
   /** 테이블 찾기 — 스키마를 안 주면 접속 사용자 것 먼저, 없으면 보이는 첫 것 */
   private async findTable(connection: OracleConnection, table: string, schema?: string): Promise<unknown[] | undefined> {
     const found = await connection.execute(
-      `SELECT owner, table_name, num_rows, blocks, TO_CHAR(last_analyzed, 'YYYY-MM-DD HH24:MI') FROM all_tables
+      firstRows(`SELECT owner, table_name, num_rows, blocks, TO_CHAR(last_analyzed, 'YYYY-MM-DD HH24:MI') FROM all_tables
        WHERE table_name = UPPER(:t) AND owner = COALESCE(UPPER(:s), owner)
-       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END FETCH FIRST 1 ROWS ONLY`,
+       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END`, '1'),
       { t: table, s: schema ?? null },
     )
     return found.rows?.[0]
@@ -213,12 +216,12 @@ export class OracleAdapter implements Adapter {
   /** 테이블이 아니면 뷰 — 정의(12c+ TEXT_VC 앞 4000자, 없으면 LONG 열 TEXT)와 바탕 테이블 */
   private async viewInfo(connection: OracleConnection, view: string, schema?: string): Promise<TableInfo | undefined> {
     const found = await connection.execute(
-      `SELECT owner, view_name, text_vc FROM all_views
+      firstRows(`SELECT owner, view_name, text_vc FROM all_views
        WHERE view_name = UPPER(:v) AND owner = COALESCE(UPPER(:s), owner)
-       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END FETCH FIRST 1 ROWS ONLY`,
+       ORDER BY CASE WHEN owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 WHEN owner = USER THEN 1 ELSE 2 END`, '1'),
       { v: view, s: schema ?? null },
     ).catch(() => connection.execute(
-      `SELECT owner, view_name, text FROM all_views WHERE view_name = UPPER(:v) AND owner = COALESCE(UPPER(:s), owner) FETCH FIRST 1 ROWS ONLY`,
+      `SELECT owner, view_name, text FROM all_views WHERE view_name = UPPER(:v) AND owner = COALESCE(UPPER(:s), owner) AND ROWNUM = 1`,
       { v: view, s: schema ?? null },
     ))
     const row = found.rows?.[0]
@@ -234,11 +237,11 @@ export class OracleAdapter implements Adapter {
 
   async topQueries(by: TopBy, limit: number): Promise<TopQuery[]> {
     const connection = await this.db()
-    const order = { elapsed: 'elapsed_time / GREATEST(executions, 1)', cpu: 'cpu_time', executions: 'executions' }[by]
+    const order = { elapsed: 'elapsed_time / GREATEST(executions, 1)', total: 'elapsed_time', cpu: 'cpu_time', executions: 'executions' }[by]
     const result = await connection.execute(
-      `SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, cpu_time / 1000 FROM v$sqlarea
+      firstRows(`SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, cpu_time / 1000 FROM v$sqlarea
        WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
-         AND sql_text NOT LIKE '%OPT_DYN_SAMP%' ORDER BY ${order} DESC FETCH FIRST :n ROWS ONLY`,
+         AND sql_text NOT LIKE '%OPT_DYN_SAMP%' ORDER BY ${order} DESC`, ':n'),
       { n: limit },
     )
     return (result.rows ?? []).map(([sql, executions, totalMs, cpuMs]) => ({
@@ -263,10 +266,24 @@ export class OracleAdapter implements Adapter {
     }
   }
 
+  /** 그 커서의 마지막 실행이 정렬 · 해시에 쓴 메모리와 Temp — 작업 영역이 없는 쿼리는 둘 다 0 */
+  private async workAreas(connection: OracleConnection, [id, child]: unknown[]): Promise<{ pgaKb: number; tempKb: number }> {
+    const found = await connection.execute('SELECT NVL(SUM(last_memory_used), 0), NVL(SUM(last_tempseg_size), 0) FROM v$sql_workarea WHERE sql_id = :id AND child_number = :child', { id, child })
+    const kb = (bytes: unknown): number => Math.round(Number(bytes ?? 0) / 1024)
+    return { pgaKb: kb(found.rows?.[0]?.[0]), tempKb: kb(found.rows?.[0]?.[1]) }
+  }
+
   async measure(sql: string, binds: Binds | undefined, rowCap: number): Promise<RunStats> {
     const connection = await this.db()
-    const reads = async (): Promise<number> =>
-      Number((await connection.execute(`SELECT m.value FROM v$mystat m JOIN v$statname n ON n.statistic# = m.statistic# WHERE n.name = 'session logical reads'`)).rows?.[0]?.[0] ?? 0)
+    // 세션 누적값 — 실행 앞뒤의 차가 그 실행 몫이다. 물리 읽기에는 Temp 에서 되읽은 것이 섞여 있어 따로 뺀다(Temp 는 작업 영역에서 본다)
+    const reads = async (): Promise<{ buffers: number; disk: number }> => {
+      const found = await connection.execute(
+        `SELECT n.name, m.value FROM v$mystat m JOIN v$statname n ON n.statistic# = m.statistic#
+         WHERE n.name IN ('session logical reads', 'physical reads', 'physical reads direct temporary tablespace')`,
+      )
+      const value = new Map((found.rows ?? []).map(([name, amount]) => [String(name), Number(amount)]))
+      return { buffers: value.get('session logical reads') ?? 0, disk: (value.get('physical reads') ?? 0) - (value.get('physical reads direct temporary tablespace') ?? 0) }
+    }
     try {
       const before = await reads().catch(() => undefined)
       const checksum = new RowChecksum()
@@ -287,9 +304,12 @@ export class OracleAdapter implements Adapter {
         await result.resultSet.close()
       }
       const ms = Math.round((performance.now() - started) * 10) / 10
+      // 방금 실행한 커서 — 다른 문장을 돌리면 바뀌므로 맨 먼저 묻는다
+      const cursor = (await connection.execute(`SELECT prev_sql_id, prev_child_number FROM v$session WHERE sid = SYS_CONTEXT('USERENV', 'SID')`).catch(() => undefined))?.rows?.[0]
       const after = before === undefined ? undefined : await reads().catch(() => undefined)
+      const areas = cursor && (await this.workAreas(connection, cursor).catch(() => undefined))
       const columns = (result.metaData ?? []).map((column) => column.name)
-      return { rows: checksum.rows, checksum: checksum.value(), ordered: checksum.ordered(), ms, ...(before !== undefined && after !== undefined && { buffers: after - before }), ...(partial && { partial }), ...(columns.length > 0 && { columns }) }
+      return { rows: checksum.rows, checksum: checksum.value(), ordered: checksum.ordered(), ms, ...(before !== undefined && after !== undefined && { buffers: after.buffers - before.buffers, disk: Math.max(after.disk - before.disk, 0) }), ...areas, ...(partial && { partial }), ...(columns.length > 0 && { columns }) }
     } finally {
       await connection.rollback().catch(() => undefined)
     }
@@ -301,10 +321,10 @@ export class OracleAdapter implements Adapter {
     if (!row) return undefined
     const [owner, name] = row
     const queries = await connection.execute(
-      `SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, command_type FROM v$sqlarea
+      firstRows(`SELECT DBMS_LOB.SUBSTR(sql_fulltext, 300, 1), executions, elapsed_time / 1000, command_type FROM v$sqlarea
        WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
          AND DBMS_LOB.INSTR(UPPER(sql_fulltext), :t) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
-       ORDER BY elapsed_time DESC FETCH FIRST :n ROWS ONLY`,
+       ORDER BY elapsed_time DESC`, ':n'),
       { t: String(name), n: limit },
     )
     const writes = await connection
@@ -337,10 +357,10 @@ export class OracleAdapter implements Adapter {
   async captured(fragment: string, limit: number): Promise<CapturedSql[]> {
     const connection = await this.db()
     const found = await connection.execute(
-      `SELECT sql_id, DBMS_LOB.SUBSTR(sql_fulltext, 2000, 1), executions, elapsed_time / 1000 FROM v$sqlarea
+      firstRows(`SELECT sql_id, DBMS_LOB.SUBSTR(sql_fulltext, 2000, 1), executions, elapsed_time / 1000 FROM v$sqlarea
        WHERE executions > 0 AND command_type IN (2, 3, 6, 7, 189) AND parsing_schema_name NOT IN ('SYS', 'SYSTEM') AND parsing_user_id <> UID
          AND DBMS_LOB.INSTR(UPPER(sql_fulltext), UPPER(:f)) > 0 AND sql_text NOT LIKE '%OPT_DYN_SAMP%'
-       ORDER BY elapsed_time DESC FETCH FIRST :n ROWS ONLY`,
+       ORDER BY elapsed_time DESC`, ':n'),
       { f: fragment, n: limit },
     )
     const out: CapturedSql[] = []
