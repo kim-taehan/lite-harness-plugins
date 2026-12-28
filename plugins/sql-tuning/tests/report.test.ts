@@ -499,23 +499,51 @@ describe('측정값 (0.21.0 — 두 줄기 합침)', () => {
     expect(html).toContain('<strong>&lt;b&gt;x&lt;/b&gt;</strong>')
   })
 
-  it('디스크 · PGA · Temp — 요약 둘째 줄과 meta.json 에, 모든 묶음에 있을 때만', () => {
+  it('디스크 · PGA · Temp — 성능 향상 막대와 meta.json 에, 모든 묶음에 있을 때만', () => {
     const input: ReportInput = { ...win, compare: [{ label: 'x', original: side(1840, { buffers: 152300, disk: 14177, pgaKb: 43264, tempKb: 32768 }), candidate: side(12, { buffers: 410, disk: 0, pgaKb: 96, tempKb: 0 }) }] }
     const html = render(input)
-    expect(html).toContain('<dl class="nums more">')
-    expect(html).toContain('<dt>디스크 읽기</dt><dd><span class="was">14,177</span> <span class="arrow">→</span> 0</dd>')
-    expect(html).toContain('<span class="was">42.3MB</span> <span class="arrow">→</span> 96KB')
-    expect(html).toContain('<span class="was">32MB</span> <span class="arrow">→</span> 0<')
+    expect(html).not.toContain('nums more')
+    expect(html).toContain('<div class="val">14,177 → <b>0</b>')
+    expect(html).toContain('<div class="val">42.3MB → <b>96KB</b>')
+    expect(html).toContain('<div class="val">32MB → <b>0</b>')
     expect(buildMeta(input, 'id', at, []).metrics).toEqual({ ms: { before: 1840, after: 12 }, buffers: { before: 152300, after: 410 }, disk: { before: 14177, after: 0 }, pgaKb: { before: 43264, after: 96 }, tempKb: { before: 32768, after: 0 } })
     expect(compareMetrics([...input.compare, { label: 'y', original: side(1), candidate: side(1) }])).toEqual({ ms: { before: 920.5, after: 6.5 } })
-    expect(render(win)).not.toContain('nums more')
+    expect(render(win)).not.toContain('<div class="lab">디스크 읽기')
   })
 
   it('보류 · 유지에서 늘어난 값은 주의색, 줄어든 값도 초록으로 칠하지 않는다', () => {
     const input: ReportInput = { ...hold, compare: [{ ...hold.compare[0]!, original: { ...hold.compare[0]!.original, buffers: 100, tempKb: 0 }, candidate: { ...hold.compare[0]!.candidate, buffers: 50, tempKb: 2048 } }] }
     const html = render(input)
-    expect(html).toContain('<span class="sub ">50% 줄어듦</span>')
-    expect(html).toContain('<span class="sub warn">새로 생김</span>')
+    expect(html).toContain('<span class="">50% 줄어듦</span>')
+    expect(html).toContain('<span class="warn">새로 생김</span>')
+  })
+
+  it('성능 향상 — 몇 배 · 몇분의 1 · 바뀐 읽는 방식, 0 → 0 은 한 줄, 바인드마다 같은 눈금', () => {
+    const input: ReportInput = {
+      ...win,
+      cost: { before: 350, after: 4 },
+      plan: [{ what: 'customers 읽는 방식', before: { op: 'TABLE ACCESS FULL SHOP.CUSTOMERS' }, after: { op: 'INDEX RANGE SCAN SHOP.CUSTOMERS_EMAIL_IDX' } }],
+      compare: [
+        { label: 'a', original: side(19.6, { buffers: 1252, disk: 0, pgaKb: 0, tempKb: 0 }), candidate: side(0.5, { buffers: 4, disk: 0, pgaKb: 0, tempKb: 0 }) },
+        { label: 'b', original: side(19, { buffers: 1252, disk: 0, pgaKb: 0, tempKb: 0 }), candidate: side(0.8, { buffers: 4, disk: 0, pgaKb: 0, tempKb: 0 }) },
+      ],
+    }
+    const html = render(input)
+    expect(html).toContain('<b>39배 빠름</b><span>19.6 ms → 0.5 ms (바인드 1)</span>')
+    expect(html).toContain('<b>313분의 1</b><span>읽은 데이터 약 9.8MB → 32KB')
+    expect(html).toContain('<b class="txt">전체 스캔 → 인덱스</b>')
+    expect(html).toContain('<div class="val">350 → <b>4</b><br><span class="ok">99% 줄어듦</span>')
+    expect(html).toContain('<b>디스크 읽기 · PGA · Temp 모두 0 → 0</b>')
+    expect(html).toContain('<span>0</span><span>5</span><span>10</span><span>15</span><span>20 ms</span>')
+    expect(html).toContain('class="pf-bar pf-c0" style="width:98%"')
+  })
+
+  it('성능 향상 — 느려졌으면 주의색으로 사실대로, 바인드가 하나면 바인드 막대는 없다', () => {
+    const input: ReportInput = { ...hold, compare: [{ label: 'x', original: side(10, { buffers: 100 }), candidate: side(30, { buffers: 400 }) }] }
+    const html = render(input)
+    expect(html).toContain('<b class="warn">3배 느려짐</b>')
+    expect(html).toContain('<b class="warn">4배로 늘어남</b>')
+    expect(html).not.toContain('class="pf-binds"')
   })
 
   it('줄어든 비율 — 남은 것이 있으면 100% 라고 쓰지 않는다', () => {

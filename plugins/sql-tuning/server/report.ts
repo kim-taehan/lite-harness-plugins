@@ -699,6 +699,45 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
   .rules .r em{grid-column:2}
   .rules .r .where{grid-column:2}
 }
+/* 성능 향상 — 원래(회색) · 고친 SQL(probe) 막대, 큰 숫자 셋, 바인드마다 같은 눈금 */
+.pf{margin-top:14px;padding:18px 20px 16px;border-radius:12px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--rule)}
+.pf h2{margin:0 0 12px;font-size:14px;font-weight:700}
+.pf h2 small{margin-left:8px;font-size:12px;font-weight:400;color:var(--ink-3)}
+.pf-hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
+.pf-hero div{padding:12px 14px;border-radius:10px;background:var(--well);min-width:0}
+.pf-hero b{display:block;font-size:24px;line-height:1.2;font-weight:750;letter-spacing:-.01em}
+.pf-hero b.txt{font-size:17px;line-height:1.45}
+.pf-hero b.warn{color:var(--warn)}
+.pf-hero span{display:block;margin-top:4px;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.pf-hero code{font:600 11.5px var(--mono);color:var(--ink)}
+.pf-key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0 0 6px;font-size:12px;color:var(--ink-2)}
+.pf-key i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.pf-key .pf-note{color:var(--ink-3)}
+.pf-c0{background:#b3bac8}.pf-c1{background:var(--probe)}.pf-est{opacity:.55}
+.pf-m{display:grid;grid-template-columns:112px minmax(0,1fr) 128px;gap:4px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--rule)}
+.pf-key+.pf-m{border-top:0}
+.pf-m .lab{font-size:12.5px;font-weight:600}
+.pf-m .lab small{display:block;font-size:11px;font-weight:400;color:var(--ink-3)}
+.pf-bars{display:grid;gap:2px}
+.pf-bar{height:12px;border-radius:0 4px 4px 0;min-width:3px}
+.pf-m .val{font-size:12px;color:var(--ink-2);text-align:right;line-height:1.35}
+.pf-m .val b{color:var(--ink)}
+.pf-m .val .ok{color:var(--pass);font-weight:650}.pf-m .val .warn{color:var(--warn);font-weight:650}
+.pf-zero{margin:6px 0 0;padding:8px 12px;border-radius:8px;background:var(--well);font-size:12px;color:var(--ink-2)}
+.pf-zero b{color:var(--ink)}
+.pf-binds{margin-top:16px}
+.pf-binds h3{margin:0 0 8px;font-size:12.5px;font-weight:650}
+.pf-binds h3 small{font-weight:400;color:var(--ink-3);margin-left:6px}
+.pf-b{display:grid;grid-template-columns:112px minmax(0,1fr);gap:4px 12px;align-items:center;padding:5px 0}
+.pf-b .lab{font-size:12px;color:var(--ink-2);min-width:0;overflow-wrap:anywhere}
+.pf-b .lab b{display:block;color:var(--ink);font-weight:600}
+.pf-t{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-2)}
+.pf-t .pf-bar{height:10px}
+.pf-t b{color:var(--ink)}
+.pf-axis{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;font-size:10.5px;color:var(--ink-3)}
+.pf-axis div{display:flex;justify-content:space-between;border-top:1px solid var(--rule-strong);padding-top:3px}
+@media (prefers-color-scheme:dark){.pf-c0{background:#4a5266}}
+@media (max-width:640px){.pf-hero{grid-template-columns:minmax(0,1fr)}.pf-m{grid-template-columns:88px minmax(0,1fr) 112px}.pf-b,.pf-axis{grid-template-columns:88px minmax(0,1fr)}}
 @page{size:A4;margin:14mm}
 @media print{
   :root{--paper:#ffffff;--sheet:#ffffff;--well:#f5f6f9;--rule:rgba(20,28,46,.10);--rule-strong:rgba(20,28,46,.18);--ink:#141a29;--ink-2:#566077;--ink-3:#6b7488;--probe:#2d4fd6;--probe-wash:#eef1fd;--pass:#167a3f;--pass-wash:#e4f5ea;--bad:#c0332b;--bad-wash:#fdecea;--warn:#8a5200;--warn-wash:#fff6e8}
@@ -707,6 +746,8 @@ pre.raw{margin:0;padding:10px 12px;border-radius:8px;background:var(--well);box-
   article{max-width:none;margin:0;padding:0;border-radius:0;box-shadow:none}
   .sec{break-inside:avoid;padding-top:18px;margin-top:18px}
   .sec.long{break-inside:auto}
+  .pf-c0{background:#b3bac8}
+  .pf{break-inside:avoid}
   .sum,.blk,.tries li,.diff tr,.plan .row,.cmp tr,.rules .r,.impact .r{break-inside:avoid}
   .concl{font-size:16px}
   .pts li{font-size:12.5px}
@@ -787,6 +828,107 @@ export interface RenderContext {
   hide?: string[]
 }
 
+/** 몇 배 — 10 배 넘으면 정수, 아래는 소수 한 자리 */
+const times = (big: number, small: number): string => {
+  const ratio = big / small
+  return ratio >= 10 ? fmt(Math.round(ratio)) : String(Math.round(ratio * 10) / 10)
+}
+/** 블록 → 크기(8KB 블록 기준) */
+const BLOCK_KB = 8
+/** 실행계획 연산을 짧은 말로 — 큰 숫자 칸의 제목 */
+const opWord = (op: string): string => {
+  const o = op.toUpperCase()
+  if (/TABLE ACCESS (STORAGE )?FULL/.test(o)) return '전체 스캔'
+  if (/INDEX (FAST )?FULL SCAN/.test(o)) return '인덱스 전체'
+  if (/INDEX /.test(o)) return '인덱스'
+  if (/HASH JOIN/.test(o)) return '해시 조인'
+  if (/NESTED LOOPS/.test(o)) return 'NL 조인'
+  if (/MERGE JOIN/.test(o)) return '머지 조인'
+  if (/SORT/.test(o)) return '정렬'
+  return op.split(/\s+/).slice(0, 3).join(' ')
+}
+/** 눈금 끝 — 1 · 2 · 5 × 10^n 중 최댓값 이상인 첫 값 */
+const niceMax = (value: number): number => {
+  if (value <= 0) return 1
+  const base = 10 ** Math.floor(Math.log10(value))
+  return ([1, 2, 5, 10].map((m) => m * base).find((m) => m >= value) ?? 10 * base)
+}
+
+/** 성능 향상 — 대표 세트(pick)의 시간 · 블록 · 비용을 원래 = 100% 막대로, 바인드마다 시간을 같은 눈금으로, 실행계획에서 바뀐 첫 줄을 한 칸으로.
+ *  숫자는 compare · explain 이 낸 것만 쓰고, 말(빨라짐 · 늘어남)은 숫자에서 정한다 — AI 가 쓰는 글이 아니다 */
+function perfBlock(input: ReportInput, pick: CompareSet | undefined, ok: boolean, clean: (text: string) => string): string {
+  if (!pick) return ''
+  const at = input.compare.indexOf(pick) + 1
+  const [t0, t1] = [pick.original.ms, pick.candidate.ms]
+  const change = t0 === 0 ? 0 : (t1 - t0) / t0
+  const flat = Math.abs(change) < 0.05
+  const speed = flat
+    ? '<b>차이 없음</b>'
+    : change < 0
+      ? `<b>${t1 > 0 && t0 / t1 >= 2 ? `${times(t0, t1)}배 빠름` : `${Math.round(-change * 100)}% 빠름`}</b>`
+      : `<b class="warn">${t0 > 0 && t1 / t0 >= 2 ? `${times(t1, t0)}배 느려짐` : `${Math.round(change * 100)}% 느려짐`}</b>`
+  const tiles = [`<div>${speed}<span>${fmt(t0)} ms → ${fmt(t1)} ms (바인드 ${at})</span></div>`]
+  const [b0, b1] = [pick.original.buffers, pick.candidate.buffers]
+  if (b0 !== undefined && b1 !== undefined) {
+    const big = b0 === b1 || (b0 > 0 && Math.abs(b1 - b0) / b0 < 0.05)
+      ? '<b>차이 없음</b>'
+      : b1 < b0
+        ? `<b>${b1 > 0 && b0 / b1 >= 2 ? `${times(b0, b1)}분의 1` : `${pct(b0, b1)}% 줄어듦`}</b>`
+        : `<b class="warn">${b0 > 0 && b1 / b0 >= 2 ? `${times(b1, b0)}배로 늘어남` : `${b0 === 0 ? '새로 읽음' : `${Math.round(((b1 - b0) / b0) * 100)}% 늘어남`}`}</b>`
+    tiles.push(`<div>${big}<span>읽은 데이터 약 ${size(b0 * BLOCK_KB)} → ${size(b1 * BLOCK_KB)}<br>(블록 ${fmt(b0)} → ${fmt(b1)}, 8KB 기준)</span></div>`)
+  }
+  const moved = (input.plan ?? []).find((item) => item.changed ?? (item.before.op !== item.after.op || item.before.detail !== item.after.detail))
+  if (moved) {
+    const [w0, w1] = [opWord(moved.before.op), opWord(moved.after.op)]
+    const bare = (op: string): string => clean(op.replace(/\b[A-Z0-9_$#]+\.(?=[A-Z0-9_$#])/gi, ''))
+    tiles.push(`<div><b class="txt">${w0 === w1 ? '실행계획 바뀜' : `${clean(w0)} → ${clean(w1)}`}</b><span>${clean(moved.what)}<br><code>${bare(moved.before.op)}</code> → <code>${bare(moved.after.op)}</code></span></div>`)
+  }
+
+  // 항목마다 원래 = 100% (늘었으면 큰 쪽 = 100%)
+  const row = (label: string, note: string, before: number, after: number, show: (n: number) => string, est = false): string => {
+    const top = Math.max(before, after) || 1
+    const same = before === after || (before > 0 && Math.abs(after - before) / before < 0.05)
+    const word = same ? '<span>차이 없음</span>' : after < before ? `<span class="${ok ? 'ok' : ''}">${pct(before, after)}% 줄어듦</span>` : `<span class="warn">${before === 0 ? '새로 생김' : `${Math.round(((after - before) / before) * 100)}% 늘어남`}</span>`
+    const bar = (n: number, cls: string): string => `<div class="pf-bar ${cls}${est ? ' pf-est' : ''}" style="width:${Math.round((n / top) * 1000) / 10}%"></div>`
+    return `<div class="pf-m"><div class="lab">${label}<small>${note}</small></div><div class="pf-bars" aria-hidden="true">${bar(before, 'pf-c0')}${bar(after, 'pf-c1')}</div><div class="val">${show(before)} → <b>${show(after)}</b><br>${word}</div></div>`
+  }
+  const rows = [row('실측 시간', `바인드 ${at} · 중앙값`, t0, t1, (n) => `${fmt(n)} ms`)]
+  if (b0 !== undefined && b1 !== undefined) rows.push(row('읽은 블록', '8KB 묶음 · 한 번 실행', b0, b1, fmt))
+  if (input.cost) rows.push(row('비용', '예상값 · 실측 아님', input.cost.before, input.cost.after, fmt, true))
+  // 디스크 · PGA · Temp — 쓴 것은 막대로, 둘 다 0 인 것은 한 줄로 뜻을 적는다
+  const extra: [string, string, 'disk' | 'pgaKb' | 'tempKb', (n: number) => string, string][] = [
+    ['디스크 읽기', '캐시에 없어 디스크에서 읽은 블록', 'disk', fmt, '캐시에서만 읽음'],
+    ['PGA', '정렬 · 해시에 쓴 메모리', 'pgaKb', size, '정렬 · 해시 메모리 안 씀'],
+    ['Temp', '메모리가 모자라 디스크로 넘긴 양', 'tempKb', size, '임시 공간(디스크) 안 씀'],
+  ]
+  const zeros: [string, string][] = []
+  for (const [label, note, key, show, zero] of extra) {
+    const [x0, x1] = [pick.original[key], pick.candidate[key]]
+    if (x0 === undefined || x1 === undefined) continue
+    if (x0 === 0 && x1 === 0) zeros.push([label, zero])
+    else rows.push(row(label, note, x0, x1, show))
+  }
+  const zeroLine = zeros.length
+    ? `<p class="pf-zero"><b>${zeros.map(([label]) => label).join(' · ')} ${zeros.length > 1 ? '모두 ' : ''}0 → 0</b> — 원래 · 고친 SQL 둘 다 ${zeros.map(([, text]) => text).join(', ')}</p>`
+    : ''
+
+  // 바인드마다 실측 시간 — 같은 눈금
+  const sets = input.compare
+  const end = niceMax(Math.max(...sets.flatMap((set) => [set.original.ms, set.candidate.ms])))
+  const w = (n: number): string => `${Math.round((n / end) * 1000) / 10}%`
+  const ticks = [0, 1, 2, 3, 4].map((i) => fmt(Math.round((end * i) / 4 * 100) / 100))
+  const binds = sets.length > 1
+    ? `<div class="pf-binds"><h3>바인드 값마다 실측 시간<small>같은 눈금(ms) — 값이 달라도 고르게 나아졌는지</small></h3>${sets
+        .map((set, i) => `<div class="pf-b"><div class="lab"><b>바인드 ${i + 1}</b>${clean(maskLabel(set.label, set.binds))}</div><div aria-label="원래 ${fmt(set.original.ms)} ms, 고친 SQL ${fmt(set.candidate.ms)} ms"><div class="pf-t"><div class="pf-bar pf-c0" style="width:${w(set.original.ms)}"></div>${fmt(set.original.ms)}</div><div class="pf-t"><div class="pf-bar pf-c1" style="width:${w(set.candidate.ms)}"></div><b>${fmt(set.candidate.ms)}</b></div></div></div>`)
+        .join('')}<div class="pf-axis" aria-hidden="true"><span></span><div>${ticks.map((t, i) => `<span>${t}${i === 4 ? ' ms' : ''}</span>`).join('')}</div></div></div>`
+    : ''
+
+  return `<section class="pf" aria-label="성능 향상"><h2>성능 향상<small>바인드 ${sets.length}개로 원래 · 고친 SQL 을 실제로 돌린 값 (데우기 뒤 3번의 중앙값)</small></h2>
+    <div class="pf-hero">${tiles.join('')}</div>
+    <div class="pf-key"><span><i class="pf-c0"></i>원래 SQL</span><span><i class="pf-c1"></i>고친 SQL</span><span class="pf-note">막대는 항목마다 큰 쪽 = 100%</span></div>
+    ${rows.join('')}${zeroLine}${binds}</section>`
+}
+
 export function renderReport(input: ReportInput, context: RenderContext): string {
   const hide = context.hide ?? []
   const clean = (text: string): string => esc(scrub(text, hide))
@@ -834,13 +976,12 @@ export function renderReport(input: ReportInput, context: RenderContext): string
     return `<div><dt>${label}</dt><dd><span class="was">${show(before)}</span> <span class="arrow">→</span> ${show(after)}</dd><span class="sub ${tone}">${change}</span></div>`
   }
   const blockCell = measured('읽은 블록', 'buffers', fmt)
-  const moreCells = `${measured('디스크 읽기', 'disk', fmt)}${measured('PGA (정렬 · 해시)', 'pgaKb', size)}${measured('Temp 사용', 'tempKb', size)}`
   const resultCell = `<div><dt>결과 일치</dt><dd class="${differing.length ? 'bad' : ''}">${sameCount} / ${input.compare.length} <small>바인드</small></dd><span class="sub ${differing.length ? 'bad' : 'ok'}">${differing.length ? `${differing.length}개에서 행 수 · 체크섬이 다름` : '행 수 · 체크섬 모두 같음'}</span></div>`
   /** 요약 한 줄 — 이스케이프한 뒤 `이름` 만 코드 모양으로 */
   const inline = (text: string): string => clean(text).replace(/`([^`]+)`/g, '<code>$1</code>')
   const summary = `<section class="sum" aria-label="결론">
     <div class="ruling">${ok ? '<span class="chip ok">개선 성공</span>' : keep ? '<span class="chip off">원래 SQL 유지</span>' : '<span class="chip warn">적용 보류</span>'}<p class="concl">${inline(input.conclusion)}</p></div>
-    <dl class="nums">${resultCell}${timeCell}${blockCell}${costCell}</dl>${moreCells ? `<dl class="nums more">${moreCells}</dl>` : ''}
+    <dl class="nums">${resultCell}${timeCell}${blockCell}${costCell}</dl>
   </section>`
   const points = (id: string, title: string, items: string[] | undefined, cls = ''): string =>
     items?.length ? `<section class="blk" aria-labelledby="${id}"><h2 class="bh" id="${id}">${title}</h2><ul class="pts ${cls}">${items.map((item) => `<li>${inline(item)}</li>`).join('')}</ul></section>` : ''
@@ -848,7 +989,7 @@ export function renderReport(input: ReportInput, context: RenderContext): string
   const triedSec = `<section class="blk" aria-labelledby="b-try"><h2 class="bh" id="b-try">시도한 것</h2><ol class="tries">${tried
     .map((item) => `<li><span class="n">${STEP[item.step][0]}</span><b>${STEP[item.step][1]}</b><span class="chip ${TRY[item.result][1]}">${TRY[item.result][0]}</span><span class="why">${inline(item.note)}</span></li>`)
     .join('')}</ol></section>`
-  const top = `${summary}${points('b-why', '원인', input.causes)}${triedSec}${points('b-next', '다음에 할 일', input.next, 'todo')}
+  const top = `${summary}${perfBlock(input, pick, ok, clean)}${points('b-why', '원인', input.causes)}${triedSec}${points('b-next', '다음에 할 일', input.next, 'todo')}
   <div class="detail-hd"><span>상세</span><small>아래는 도구가 낸 원자료입니다</small></div>`
 
   const rows = diffLines(scrub(input.original_sql, hide), scrub(input.candidate_sql, hide))
