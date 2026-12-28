@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SQL 튜닝 연결</title>
 <!--
-  SQL 튜닝 설정 페이지 (0.16.0, desktop #2835 — plugin.json 옆 settings.html). 앱의 설치 2단계 · [고치기] 대화상자 안에 iframe 으로 뜬다.
-  연결 최대 4개를 목록(왼쪽) · 상세(오른쪽)로 보인다. 칸은 plugin.json settings 그대로: 연결 1 = name · host · port · service · user · password · schema,
+  SQL 튜닝 설정 페이지 (0.21.0, desktop #2835 — plugin.json 옆 settings.html). 앱의 설치 2단계 · [고치기] 대화상자 안에 iframe 으로 뜬다.
+  연결 최대 4개를 목록(왼쪽) · 상세(오른쪽)로 보인다. 상세는 접속 주소 · 계정 두 카드 — 주소는 칸마다 또는 URL 한 줄(settings-url.js 가 칸으로 나눈다, URL 은 저장하지 않는다). 칸은 plugin.json settings 그대로: 연결 1 = name · host · port · service · user · password · schema,
   연결 N(2~4) = conn<N>_* . 값의 검사 · 저장 · 비밀번호 암호화는 앱이 하고, 이 페이지는 값을 보여 주고 바뀔 때마다 전체를 보낸다.
   통로(앱과만): settings.init 받기 · settings.change / settings.check / settings.resize 보내기. 바깥 요청 · 서비스 호출 없음.
   [연결 확인] 결과 글은 서버 server_status 의 `<이름>: 연결됨 — …` · `<이름>: 실패 — …` 줄 — 연결 이름으로 나눠 목록 줄에 보인다.
@@ -68,7 +68,17 @@ svg.i{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .f input:focus{outline:0;box-shadow:inset 0 0 0 1.5px var(--probe),0 0 0 3px var(--probe-wash)}
 .saved{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 7px;border-radius:99px;background:var(--pass-wash);color:var(--pass);font-size:11px;font-weight:700}
 .hint{margin:-4px 0 0;font-size:12px;color:var(--ink-3);text-wrap:pretty}
-.sep{height:1px;background:var(--rule);margin:2px 0}
+.cap{margin:0 0 -6px;font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3)}
+.card{display:grid;gap:10px;padding:12px;border-radius:12px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--rule)}
+.capline{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 -6px}
+.capline .cap{margin:0}
+.way{display:inline-flex;padding:2px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule)}
+.way button{height:24px;padding:0 10px;border:0;border-radius:6px;background:none;font-size:12px;font-weight:600;color:var(--ink-2)}
+.way button[aria-checked=true]{background:var(--sheet);color:var(--ink);box-shadow:0 0 0 1px var(--rule-strong)}
+.parse{margin:0;font-size:12px;color:var(--ink-3);text-wrap:pretty;overflow-wrap:anywhere}
+.parse code{font-family:var(--mono);color:var(--ink)}
+.parse.ok{color:var(--pass)}
+.parse.bad{color:var(--bad)}
 .dfoot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding-top:12px;border-top:1px solid var(--rule)}
 .dfoot span{font-size:12px;color:var(--ink-3);text-wrap:pretty}
 
@@ -96,6 +106,7 @@ svg.i{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-widt
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 </svg>
+<script src="settings-url.js"></script>
 <div class="cols">
   <div class="side">
     <ul class="list" id="list" aria-label="연결"></ul>
@@ -111,7 +122,14 @@ const MAX = 4
 const FIELDS = ['name', 'host', 'port', 'service', 'user', 'password', 'schema']
 /** 설정 키 — 연결 1 은 옛 키 그대로, 2~ 는 conn<N>_ (plugin.json settings 와 같다) */
 const keyOf = (i, field) => (i === 0 ? field : `conn${i + 1}_${field}`)
-const blank = () => ({ name: '', host: '', port: '', service: '', user: '', password: '', schema: '', open: false, savedPw: false, st: null })
+const blank = () => ({ name: '', host: '', port: '', service: '', user: '', password: '', schema: '', open: false, savedPw: false, st: null, way: 'fields', url: '' })
+const { parseOracleUrl, urlFromFields } = window.SqlTuningUrl
+/** URL 한 줄을 읽지 못한 까닭 → 안내 */
+const URL_REASON = {
+  sid: 'SID 형식(호스트:포트:SID)은 아직 지원하지 않습니다 — [칸마다] 로 서비스 이름을 넣어 주세요.',
+  descriptor: 'TNS 기술자 (DESCRIPTION=…) 는 아직 읽지 못합니다 — [칸마다] 로 호스트 · 포트 · 서비스 이름을 넣어 주세요.',
+  invalid: '주소를 읽지 못했습니다 — 호스트:포트/서비스 꼴인지 확인해 주세요. 예: jdbc:oracle:thin:@localhost:1521/FREEPDB1',
+}
 
 const S = { slots: Array.from({ length: MAX }, blank), sel: 0, canCheck: false, checking: false, note: '', noteBad: false }
 S.slots[0].open = true
@@ -228,24 +246,44 @@ function renderDetail() {
   const fail = c.st && c.st !== 'run' && !c.st.ok ? `<div class="fail" role="alert"><b>연결 실패</b> — ${esc(c.st.text)}</div>` : ''
   document.getElementById('detail').innerHTML = `<div class="dh"><b>연결 ${i + 1}</b></div>${fail}
     ${field('name', '이름 <i>· AI 가 이 이름으로 연결을 고릅니다</i>', { full: true, ph: i === 0 ? '예: 계정계' : '예: 정보계' })}
-    <div class="grid addr">
+    <div class="capline"><h2 class="cap">접속 주소</h2><span class="way" role="radiogroup" aria-label="접속 주소를 넣는 방식">${wayButton('fields', '칸마다', c)}${wayButton('url', 'URL 한 줄', c)}</span></div>
+    <div class="card">${
+      c.way === 'url'
+        ? `<div class="f"><label for="f-url">접속 URL</label><input id="f-url" data-url class="mono" value="${esc(c.url)}" placeholder="jdbc:oracle:thin:@호스트:1521/서비스" autocomplete="off" spellcheck="false" aria-describedby="parse"></div>
+      <p class="parse" id="parse" aria-live="polite"></p>`
+        : `<div class="grid addr">
       ${field('host', '호스트', { mono: true, ph: inherit ? first.host : 'db.example.local' })}
       ${field('port', '포트', { mono: true, num: true, ph: inherit ? first.port || '1521' : '1521' })}
       ${field('service', '서비스 이름', { mono: true, full: true, ph: inherit ? first.service : 'ORCLPDB' })}
-    </div>
-    ${inherit ? `<p class="hint">주소 칸을 비우면 연결 1(${esc(nameOf(0))})의 주소를 씁니다.</p>` : ''}
-    <div class="sep"></div>
-    <div class="grid">
+    </div>`
+    }
+    ${inherit ? `<p class="hint">주소를 비우면 연결 1(${esc(nameOf(0))})의 주소를 씁니다.</p>` : ''}</div>
+    <h2 class="cap">계정</h2>
+    <div class="card"><div class="grid">
       ${field('user', '아이디', { mono: true })}
       ${field('schema', '스키마 <i>· 비우면 아이디와 같음</i>', { mono: true })}
       ${field('password', `비밀번호${c.savedPw ? ` <span class="saved">${ico('check')}저장됨</span>` : ''}`, { full: true, type: 'password', ph: c.savedPw ? '바꿀 때만 입력' : '' })}
-    </div>
+    </div></div>
     ${i > 0 ? '<div class="dfoot"><button type="button" class="btn danger" data-act="del">이 연결 삭제</button><span>지운 것은 아래 [취소] 를 누르면 돌아옵니다.</span></div>' : ''}`
+}
+
+const wayButton = (way, label, c) => `<button type="button" role="radio" data-way="${way}" aria-checked="${c.way === way}" tabindex="${c.way === way ? 0 : -1}">${label}</button>`
+
+/** URL 한 줄 아래 한 줄 — 읽은 값 · 못 읽은 까닭 */
+function renderParse() {
+  const box = document.getElementById('parse')
+  if (!box) return
+  const c = S.slots[S.sel]
+  const result = parseOracleUrl(c.url)
+  box.className = `parse${result.ok ? ' ok' : result.reason === 'empty' ? '' : ' bad'}`
+  if (result.ok) box.innerHTML = `호스트 <code>${esc(result.host)}</code> · 포트 <code>${esc(result.port ?? '1521')}</code>${result.port ? '' : '(기본)'} · 서비스 <code>${esc(result.service)}</code>`
+  else box.textContent = result.reason === 'empty' ? '붙여 넣으면 호스트 · 포트 · 서비스로 나눠 저장합니다. 주소 안의 아이디 · 비밀번호는 계정 칸으로 옮깁니다.' : URL_REASON[result.reason]
 }
 
 function render() {
   renderList()
   renderDetail()
+  renderParse()
 }
 
 // ── 동작 ─────────────────────────────────────────────────────────────────
@@ -273,9 +311,26 @@ document.addEventListener('click', (event) => {
     return select(Math.max(prev, 0), `[data-sel="${Math.max(prev, 0)}"]`)
   }
   if (event.target.closest('#check-btn')) void check()
+  const way = event.target.closest('[data-way]')
+  if (way) {
+    const c = S.slots[S.sel]
+    if (c.way === way.dataset.way) return
+    c.way = way.dataset.way
+    if (c.way === 'url') c.url = urlFromFields(c)
+    render()
+    document.querySelector(`[data-way="${c.way}"]`)?.focus()
+  }
+})
+
+// 방식 단추 둘은 라디오 — 화살표로 옮긴다
+document.addEventListener('keydown', (event) => {
+  if (!event.target.closest?.('[data-way]') || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+  event.preventDefault()
+  document.querySelector(`[data-way]:not([aria-checked="true"])`)?.click()
 })
 
 document.addEventListener('input', (event) => {
+  if (event.target.dataset?.url !== undefined) return urlInput(event.target)
   const key = event.target.dataset?.k
   if (!key) return
   const c = S.slots[S.sel]
@@ -289,6 +344,34 @@ document.addEventListener('input', (event) => {
   sendChange()
   renderList() // 상세는 다시 그리지 않는다 — 입력 중인 칸의 커서를 지키려고
 })
+
+/** URL 한 줄 — 읽히면 주소 칸에 넣고, 주소에 든 계정은 계정 칸으로 옮기고 URL 에서는 지운다(비밀번호가 화면에 남지 않게) */
+function urlInput(box) {
+  const c = S.slots[S.sel]
+  c.url = box.value
+  const result = parseOracleUrl(c.url)
+  if (result.ok) {
+    c.host = result.host
+    c.port = result.port ?? ''
+    c.service = result.service
+    for (const key of ['user', 'password']) {
+      if (!result[key]) continue
+      c[key] = result[key]
+      const other = document.querySelector(`[data-k="${key}"]`)
+      if (other) other.value = result[key]
+    }
+    if (result.cleaned !== box.value.trim()) box.value = c.url = result.cleaned
+  } else if (result.reason === 'empty') {
+    c.host = c.port = c.service = ''
+  }
+  c.st = null
+  document.querySelector('#detail .fail')?.remove()
+  S.note = ''
+  S.noteBad = false
+  sendChange()
+  renderList()
+  renderParse()
+}
 
 /** server_status 글 → 연결마다 { ok, text }. 이름으로 시작하지 않는 줄(이름 겹침 등)은 note 로 */
 function applyCheck(result) {

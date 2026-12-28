@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>시안 — sql-tuning 연결 정보 설정 페이지</title>
+<style>
+/* 토큰은 .interface-design/system.md 그대로. 새로 더한 것: --field(입력 면) · --solid(앱의 검은 주 단추, 시안의 바깥 틀에만) */
+:root{--paper:#eef0f4;--sheet:#ffffff;--well:#f5f6f9;--field:#ffffff;--rule:rgba(20,28,46,.10);--rule-strong:rgba(20,28,46,.18);--ink:#141a29;--ink-2:#566077;--ink-3:#8a93a6;--probe:#2d4fd6;--probe-wash:#eef1fd;--probe-ring:rgba(45,79,214,.28);--pass:#167a3f;--pass-wash:#e4f5ea;--bad:#c0332b;--bad-wash:#fdecea;--warn:#8a5200;--warn-wash:#fff6e8;--solid:#141a29;--on-solid:#ffffff;--lift:0 0 0 1px rgba(20,28,46,.06),0 4px 8px -2px rgba(20,28,46,.08),0 24px 48px -12px rgba(20,28,46,.22);--ease:cubic-bezier(.23,1,.32,1);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--field:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--probe-ring:rgba(143,164,255,.35);--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;--warn:#f0a53a;--warn-wash:rgba(240,165,58,.14);--solid:#e9ecf4;--on-solid:#161b26;--lift:0 0 0 1px rgba(255,255,255,.08),0 24px 48px -12px rgba(0,0,0,.7);color-scheme:dark}}
+/* 앱이 theme 을 넘기면 data-theme 으로 같은 값을 쓴다(시안의 전환 단추도 이것) */
+:root[data-theme=dark]{--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--field:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--probe-ring:rgba(143,164,255,.35);--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;--warn:#f0a53a;--warn-wash:rgba(240,165,58,.14);--solid:#e9ecf4;--on-solid:#161b26;--lift:0 0 0 1px rgba(255,255,255,.08),0 24px 48px -12px rgba(0,0,0,.7);color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;word-break:keep-all}
+button,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+/* ── 시안 둘레(구현 대상 아님) ───────────────────────── */
+.top{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 20px;background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
+.top h1{margin:0;font-size:14.5px;font-weight:650;letter-spacing:-.01em;margin-right:auto}
+.top .sw{display:inline-flex;gap:2px;padding:3px;background:var(--well);border-radius:8px;box-shadow:inset 0 0 0 1px var(--rule)}
+.top .sw button{height:26px;padding:0 10px;border:0;background:none;border-radius:6px;font-size:12px;color:var(--ink-2);cursor:pointer}
+.top .sw button[aria-pressed=true]{background:var(--sheet);color:var(--ink);font-weight:650;box-shadow:0 0 0 1px var(--rule-strong)}
+.top .sw button:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
+main{display:grid;gap:30px;padding:24px 20px 60px;justify-content:center}
+.case{display:grid;gap:8px}
+.case>h2{margin:0;font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-3)}
+.case>h2 b{color:var(--ink-2);font-weight:650;letter-spacing:0;font-size:12.5px;margin-right:6px}
+.dlg{width:var(--w,700px);max-width:calc(100vw - 40px);background:var(--sheet);border-radius:16px;box-shadow:var(--lift);padding:18px 20px 20px;display:grid;gap:14px}
+.app{opacity:.4;pointer-events:none;user-select:none}
+.dlg .ttl{font-size:16px;font-weight:700;letter-spacing:-.015em}
+.dlg .note{padding:8px 12px;border-radius:8px;background:var(--warn-wash);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 30%,transparent);font-size:12px;color:var(--ink-2)}
+.dlg .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.dlg .foot span{display:inline-grid;place-items:center;height:34px;padding:0 14px;border-radius:9px;font-size:13px;font-weight:600;box-shadow:inset 0 0 0 1px var(--rule-strong)}
+.dlg .foot span.solid{background:var(--solid);color:var(--on-solid);box-shadow:none}
+/* 페이지가 그리는 구역을 시안에서만 점선으로 표시 */
+.frame{position:relative;outline:1px dashed color-mix(in srgb,var(--probe) 45%,transparent);outline-offset:6px;border-radius:4px}
+.frame::after{content:"settings.html";position:absolute;top:-17px;right:0;font:10.5px var(--mono);color:var(--probe);opacity:.75}
+
+/* ── 페이지(settings.html) — 여기부터가 구현 대상 ─────────── */
+.pg{container-type:inline-size;display:grid;gap:16px}
+
+/* 두 갈래 선택: 각 선택지에 그 방식의 폼 모양을 그대로 줄인 도판 */
+.way{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;border-radius:12px;background:var(--well);box-shadow:inset 0 0 0 1px var(--rule)}
+.way button{display:flex;align-items:center;gap:11px;min-height:48px;padding:7px 12px 7px 9px;border:0;border-radius:9px;background:none;text-align:left;cursor:pointer;color:var(--ink-2);transition:background-color .15s,box-shadow .15s,transform .12s var(--ease),color .15s}
+.way button:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.way button:active{transform:scale(.985)}
+.way button:focus-visible{outline:2px solid var(--probe);outline-offset:1px}
+.way button[aria-checked=true]{background:var(--field);color:var(--ink);box-shadow:0 0 0 1px var(--rule-strong)}
+.way svg{flex:none;width:38px;height:26px;border-radius:5px;background:var(--sheet);box-shadow:0 0 0 1px var(--rule);color:var(--ink-3)}
+.way button[aria-checked=true] svg{color:var(--ink);background:var(--well)}
+.way .t{display:grid;gap:0;min-width:0}
+.way .t b{font-size:13px;font-weight:650;line-height:1.35}
+.way .t small{font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.way .t small code{font-family:var(--mono);font-size:11px}
+
+/* 칸: 한 줄 = 한 뜻(어디로 · 누구로), 세 칸씩 맞춘다 */
+.rows{display:grid;gap:12px}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.f{display:grid;gap:5px;min-width:0}
+.f.wide{grid-column:1/-1}
+.f label{font-size:12px;color:var(--ink-2);line-height:1.3}
+.f label i{font-style:normal;color:var(--ink-3)}
+.in{width:100%;height:34px;padding:0 11px;border:0;border-radius:9px;background:var(--field);color:var(--ink);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:13px;transition:box-shadow .12s}
+.in::placeholder{color:var(--ink-3)}
+.in:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 30%,transparent)}
+.in:focus{outline:0;box-shadow:inset 0 0 0 1px var(--probe),0 0 0 3px var(--probe-ring)}
+.in.mono{font-family:var(--mono);font-size:12.5px;letter-spacing:-.01em}
+.in[aria-invalid=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 70%,transparent)}
+.in[aria-invalid=true]:focus{box-shadow:inset 0 0 0 1px var(--bad),0 0 0 3px color-mix(in srgb,var(--bad) 22%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.sep{height:1px;background:var(--rule);margin:2px 0}
+
+/* 해석 결과 줄: URL 을 칸 모드와 같은 세 칸(호스트 · 포트 · 서비스)으로 나눠 보인다 */
+.parse{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:-4px;padding:0;min-height:30px;align-items:center}
+.parse .slot{display:flex;align-items:baseline;gap:7px;min-width:0;height:30px;align-items:center;padding:0 11px;border-radius:8px;border:1px dashed var(--rule-strong);font-size:12px;color:var(--ink-3)}
+.parse .slot span{flex:none}
+.parse .slot code{font-family:var(--mono);font-size:12px;color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-variant-numeric:tabular-nums}
+.parse .slot code.none{color:var(--ink-3);font-weight:400}
+.parse .slot code.dflt{color:var(--ink-2);font-weight:400}
+.parse.ok .slot{border:1px solid color-mix(in srgb,var(--pass) 30%,transparent);background:color-mix(in srgb,var(--pass) 6%,transparent)}
+.parse.ok .slot span{color:var(--pass);font-weight:600}
+.parse.ok .slot span::before{content:"✓ "}
+.err{display:flex;align-items:flex-start;gap:8px;margin-top:-4px;padding:7px 8px 7px 11px;border-radius:8px;background:var(--bad-wash);color:var(--bad);font-size:12.5px;line-height:1.5;text-wrap:pretty}
+.err .mk{flex:none;margin-top:3px}
+.err p{margin:0;flex:1;min-width:0}
+.err p code{font-family:var(--mono);font-size:11.5px}
+.err .go{flex:none;align-self:center;height:28px;padding:0 9px;border:0;border-radius:6px;background:none;color:var(--bad);font-size:12px;font-weight:650;cursor:pointer;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
+.err .go:hover{background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.err .go:focus-visible{outline:2px solid var(--probe);outline-offset:1px}
+
+/* 연결 확인 */
+.chk{display:flex;align-items:flex-start;gap:8px 12px;flex-wrap:wrap;padding-top:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 13px;border:0;border-radius:9px;background:var(--field);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:transform .12s var(--ease),background-color .15s}
+.btn:hover{background:var(--well)}
+.btn:active{transform:scale(.97)}
+.btn:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none;background:var(--field)}
+.res{display:flex;align-items:center;gap:7px;min-width:0;min-height:34px;flex:1 1 220px;font-size:12.5px;color:var(--ink-2)}
+.res .dot{flex:none;width:8px;height:8px;border-radius:50%}
+.res.ok .dot{background:var(--pass);box-shadow:0 0 0 3px var(--pass-wash)}
+.res.ok b{color:var(--pass);font-weight:650}
+.res.bad{color:var(--ink-2);align-items:flex-start;padding-top:7px}
+.res.bad b{color:var(--bad)}
+.res.bad .dot{background:var(--bad);box-shadow:0 0 0 3px var(--bad-wash);margin-top:6px}
+.res code{font-family:var(--mono);font-size:12px;color:var(--ink);overflow-wrap:anywhere}
+.res .ms{color:var(--ink-3);font-variant-numeric:tabular-nums}
+.res p{margin:0;min-width:0;text-wrap:pretty}
+.res p b{font-weight:650}
+.spin{flex:none;width:12px;height:12px;border-radius:50%;border:1.5px solid var(--rule-strong);border-top-color:var(--ink-2);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 좁은 폭: 한 줄 한 칸 */
+@container (max-width:460px){
+  .g3{grid-template-columns:minmax(0,1fr)}
+  /* 좁으면 세 칸 대신 한 줄 띠(넘치면 줄바꿈) — 입력칸처럼 보이지 않게 */
+  .parse{display:flex;flex-wrap:wrap;gap:2px 14px;padding:5px 11px;border-radius:8px;border:1px dashed var(--rule-strong)}
+  .parse.ok{border:1px solid color-mix(in srgb,var(--pass) 30%,transparent);background:color-mix(in srgb,var(--pass) 6%,transparent)}
+  .parse .slot,.parse.ok .slot{border:0;background:none;padding:0;height:22px}
+  .way .t small{display:none}
+  .way button{min-height:44px;gap:9px}
+  .way svg{width:32px;height:22px}
+}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>sql-tuning · 연결 정보 설정 페이지 시안</h1>
+  <div class="sw" role="group" aria-label="테마">
+    <button type="button" data-theme-set="light" aria-pressed="true">라이트</button>
+    <button type="button" data-theme-set="dark" aria-pressed="false">다크</button>
+  </div>
+  <div class="sw" role="group" aria-label="대화상자 폭">
+    <button type="button" data-w="700" aria-pressed="true">넓게 700</button>
+    <button type="button" data-w="400" aria-pressed="false">좁게 400</button>
+  </div>
+</header>
+<main id="cases"></main>
+
+<!-- 도판: 그 방식의 폼을 그대로 줄인 그림. 칸 = 세 칸 두 줄, URL = 긴 한 칸 + 세 칸 -->
+<template id="g-fields"><svg viewBox="0 0 38 26" aria-hidden="true" fill="none"><g stroke="currentColor" stroke-width="1.2"><rect x="5" y="5.5" width="8" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><rect x="15" y="5.5" width="8" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><rect x="25" y="5.5" width="8" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><rect x="5" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="15" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="25" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/></g></svg></template>
+<template id="g-url"><svg viewBox="0 0 38 26" aria-hidden="true" fill="none"><g stroke="currentColor" stroke-width="1.2"><rect x="5" y="5.5" width="28" height="6" rx="1.6" fill="currentColor" fill-opacity=".18"/><path d="M8 8.5h6M16 8.5h2M20 8.5h9" stroke-linecap="round" stroke-width="1.4"/><rect x="5" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="15" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/><rect x="25" y="14.5" width="8" height="6" rx="1.6" opacity=".55"/></g></svg></template>
+
+<script>
+/* 시안 전용 — 상태를 바꿔 보며 눌러 볼 수 있게 한 작은 그리기. 구현은 settings-url.js 의 parseOracleUrl 을 쓴다. */
+const SAVED = { host: 'localhost', port: '1521', service: 'FREEPDB1', user: 'tuner', schema: 'APP' }
+const CASES = [
+  { t: '칸마다 입력 · 빈 값', d: '설치 중 — 아직 깔리기 전이라 [연결 확인] 이 없다', s: { way: 'fields', v: {}, saved: false, canCheck: false } },
+  { t: '칸마다 입력 · 저장된 값', d: '비밀번호는 저장됨 — 비워 두면 그대로', s: { way: 'fields', v: { ...SAVED }, saved: true, canCheck: true } },
+  { t: 'URL 한 줄 · 빈 칸', d: '세 칸이 비어 있음(—)을 먼저 보여 무엇을 꺼낼지 알린다', s: { way: 'url', url: '', v: {}, saved: false, canCheck: true } },
+  { t: 'URL 한 줄 · 해석 성공', d: '붙여 넣자마자 세 칸으로 나뉜다', s: { way: 'url', url: 'jdbc:oracle:thin:@localhost:1521/FREEPDB1', v: { user: 'tuner', schema: 'APP' }, saved: true, canCheck: true } },
+  { t: 'URL 한 줄 · SID 오류', d: '칸은 그대로 두고 오류 한 줄 + 갈 곳', s: { way: 'url', url: 'jdbc:oracle:thin:@localhost:1521:XE', v: { user: 'tuner' }, saved: true, canCheck: true } },
+  { t: '연결 확인 · 확인하는 중', d: '단추는 잠기고 결과 자리에 진행 표시', s: { way: 'fields', v: { ...SAVED }, saved: true, canCheck: true, check: 'busy' } },
+  { t: '연결 확인 · 성공', d: '지금 칸 값으로 붙어 본 결과(저장 전)', s: { way: 'fields', v: { ...SAVED }, saved: true, canCheck: true, check: 'ok' } },
+  { t: '연결 확인 · 실패', d: '무엇이 · 왜 · 어떻게', s: { way: 'url', url: 'jdbc:oracle:thin:@localhost:1521/FREEPDB1', v: { user: 'tuner', schema: 'APP' }, saved: true, canCheck: true, check: 'bad' } },
+]
+
+/* 시안용 간이 해석기(2절 표의 대표 형식만) */
+function parse(text) {
+  let s = (text || '').trim()
+  if (!s) return { ok: false, reason: 'empty' }
+  if (/^\(\s*description/i.test(s)) return { ok: false, reason: 'descriptor' }
+  let user, password
+  s = s.replace(/^jdbc:oracle:thin:/i, '')
+  const ou = s.match(/^oracle:\/\/(?:([^:@/]+)(?::([^@/]*))?@)?(.*)$/i)
+  if (ou) { user = ou[1]; password = ou[2]; s = ou[3] }
+  else {
+    const acct = s.match(/^([^/@]+)\/([^@]*)@(.*)$/); if (acct) { user = acct[1]; password = acct[2]; s = acct[3] }
+    s = s.replace(/^@/, '')
+  }
+  s = s.replace(/^\/\//, '')
+  if (/^(\[[^\]]+\]|[^:/]+):\d+:[^/]+$/.test(s)) return { ok: false, reason: 'sid' }
+  const m = s.match(/^(\[[^\]]+\]|[^:/\s]+)(?::(\d+))?\/([^?\s/]+)/)
+  if (!m) return { ok: false, reason: 'invalid' }
+  const port = m[2]
+  if (port && (+port < 1 || +port > 65535)) return { ok: false, reason: 'invalid' }
+  return { ok: true, host: m[1].replace(/^\[|\]$/g, ''), port, service: decodeURIComponent(m[3]), user, password }
+}
+const REASON = {
+  sid: ['SID 형식은 아직 지원하지 않습니다 — 칸마다 입력으로 서비스 이름을 넣어 주세요.', true],
+  descriptor: ['TNS 기술자 (DESCRIPTION=…) 는 아직 읽지 못합니다 — 칸마다 입력으로 호스트 · 포트 · 서비스 이름을 넣어 주세요.', true],
+  invalid: ['주소를 읽지 못했습니다 — 호스트:포트/서비스 꼴인지 확인해 주세요. 예: jdbc:oracle:thin:@localhost:1521/FREEPDB1', false],
+}
+
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v === true ? '' : v)
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k instanceof Node ? k : document.createTextNode(k))
+  return e
+}
+const glyph = (id) => document.getElementById(id).content.firstElementChild.cloneNode(true)
+let uid = 0
+
+function page(st) {
+  const root = h('div', { class: 'pg' })
+  const id = `p${++uid}`
+  const render = (focusKey) => {
+    root.replaceChildren(...build())
+    if (focusKey) root.querySelector(`[data-k="${focusKey}"]`)?.focus()
+  }
+  const field = (key, label, { req, type = 'text', ph, mono, cls, inputmode } = {}) => {
+    const fid = `${id}-${key}`
+    return h('div', { class: `f ${cls || ''}` },
+      h('label', { for: fid }, label, req && h('i', {}, ' · 필수')),
+      h('input', { id: fid, class: `in ${mono ? 'mono' : ''} ${key === 'port' ? 'num' : ''}`, 'data-k': key, type, value: st.v[key] ?? '', placeholder: ph, inputmode, autocomplete: 'off', spellcheck: 'false', required: req,
+        oninput: (e) => { st.v[key] = e.target.value; st.check = undefined; render(key); const i = root.querySelector(`[data-k="${key}"]`); i.setSelectionRange(e.target.selectionStart, e.target.selectionStart) } }))
+  }
+  const pickWay = (way) => {
+    if (st.way === way) return
+    if (way === 'url') st.url = st.v.host && st.v.service ? `${st.v.host}${st.v.port ? ':' + st.v.port : ''}/${st.v.service}` : ''
+    st.way = way; st.check = undefined; render(`way-${way}`)
+  }
+  const build = () => {
+    const opt = (way, g, title, sub) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(st.way === way), tabindex: st.way === way ? '0' : '-1', 'data-k': `way-${way}`, onclick: () => pickWay(way),
+      onkeydown: (e) => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); pickWay(st.way === 'url' ? 'fields' : 'url') } } },
+      glyph(g), h('span', { class: 't' }, h('b', {}, title), h('small', {}, sub)))
+    const way = h('div', { class: 'way', role: 'radiogroup', 'aria-label': '연결 정보를 넣는 방식' },
+      opt('fields', 'g-fields', '칸마다 입력', '호스트 · 포트 · 서비스를 따로'),
+      opt('url', 'g-url', 'URL 한 줄', h('span', {}, h('code', {}, 'jdbc:oracle:thin:@…'), ' 붙여 넣기')))
+
+    let where
+    if (st.way === 'fields') {
+      where = h('div', { class: 'g3' },
+        field('host', '호스트', { req: true, ph: 'db.example.local' }),
+        field('port', '포트', { ph: '1521', inputmode: 'numeric' }),
+        field('service', '서비스 이름', { req: true, ph: 'FREEPDB1' }))
+    } else {
+      const r = parse(st.url)
+      if (r.ok) { st.v.host = r.host; st.v.port = r.port ?? ''; st.v.service = r.service; if (r.user) st.v.user = r.user; if (r.password) st.v.password = r.password }
+      const fid = `${id}-url`
+      const bad = !r.ok && r.reason !== 'empty'
+      const slot = (name, val, dflt) => h('div', { class: 'slot' }, h('span', {}, name), val ? h('code', {}, val) : h('code', { class: dflt ? 'dflt' : 'none' }, dflt ? `${dflt} (기본)` : '—'))
+      where = h('div', { class: 'rows' },
+        h('div', { class: 'f' },
+          h('label', { for: fid }, '접속 URL', h('i', {}, ' · 필수')),
+          h('input', { id: fid, class: 'in mono', 'data-k': 'url', value: st.url, placeholder: 'jdbc:oracle:thin:@호스트:1521/서비스', autocomplete: 'off', spellcheck: 'false', 'aria-invalid': String(bad), 'aria-describedby': `${fid}-r`,
+            oninput: (e) => { st.url = e.target.value; st.check = undefined; render('url') } })),
+        bad
+          ? h('div', { class: 'err', id: `${fid}-r`, role: 'alert' },
+              h('span', { class: 'mk', 'aria-hidden': 'true' }, xIcon()),
+              h('p', {}, REASON[r.reason][0]),
+              REASON[r.reason][1] && h('button', { type: 'button', class: 'go', onclick: () => pickWay('fields') }, '칸마다 입력으로'))
+          : h('div', { class: `parse ${r.ok ? 'ok' : ''}`, id: `${fid}-r`, 'aria-live': 'polite' },
+              h('span', { class: 'sr' }, r.ok ? '해석했습니다:' : '아직 해석할 주소가 없습니다'),
+              slot('호스트', r.ok && r.host),
+              slot('포트', r.ok && r.port, r.ok && !r.port ? '1521' : undefined),
+              slot('서비스', r.ok && r.service)))
+    }
+
+    const who = h('div', { class: 'g3' },
+      field('user', '아이디', { req: true, ph: 'tuner' }),
+      field('password', '비밀번호', { type: 'password', ph: st.saved ? '저장됨 — 비워 두면 그대로' : '' }),
+      field('schema', '스키마', { ph: '비우면 아이디와 같음' }))
+
+    const out = [way, where, who]
+    if (st.canCheck) {
+      const v = st.v
+      const target = `${v.user || '?'}@${v.host || '?'}:${v.port || 1521}/${v.service || '?'}`
+      let res = h('div', { class: 'res', 'aria-live': 'polite' })
+      if (st.check === 'busy') res = h('div', { class: 'res', 'aria-live': 'polite' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), '연결해 보는 중…')
+      if (st.check === 'ok') res = h('div', { class: 'res ok', 'aria-live': 'polite' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('p', {}, h('b', {}, '연결됨'), ' — Oracle ', h('code', {}, target), ' ', h('span', { class: 'ms' }, '(12ms)')))
+      if (st.check === 'bad') res = h('div', { class: 'res bad', role: 'alert' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('p', {}, h('b', {}, '연결하지 못했습니다'), ' — ORA-01017 아이디 또는 비밀번호가 맞지 않습니다. 아이디 · 비밀번호를 확인해 주세요.'))
+      const missing = !v.host || !v.service || !v.user
+      out.push(h('div', { class: 'sep' }), h('div', { class: 'chk' },
+        h('button', { type: 'button', class: 'btn', 'data-k': 'check', disabled: st.check === 'busy' || missing, title: null,
+          onclick: () => { st.check = 'busy'; render('check'); setTimeout(() => { st.check = 'ok'; render('check') }, 900) } }, '연결 확인'),
+        missing && !st.check ? h('div', { class: 'res' }, st.way === 'url' && !parse(st.url).ok ? 'URL 을 읽으면 확인할 수 있습니다' : '필수 칸을 채우면 확인할 수 있습니다') : res))
+    }
+    return out
+  }
+  render()
+  return root
+}
+function xIcon() {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  s.setAttribute('viewBox', '0 0 12 12'); s.setAttribute('width', '12'); s.setAttribute('height', '12')
+  s.innerHTML = '<circle cx="6" cy="6" r="5.4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.2 4.2l3.6 3.6M7.8 4.2L4.2 7.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>'
+  return s
+}
+
+const main = document.getElementById('cases')
+CASES.forEach((c, i) => {
+  main.append(h('section', { class: 'case' },
+    h('h2', {}, h('b', {}, `${i + 1}. ${c.t}`), c.d),
+    h('div', { class: 'dlg' },
+      h('div', { class: 'app ttl', 'aria-hidden': 'true' }, 'SQL 튜닝 연결 정보'),
+      h('div', { class: 'app note', 'aria-hidden': 'true' }, 'egov-si 에서만 쓰이는 값입니다. 값은 이 PC 에만 두고 저장소에는 쓰지 않습니다 — 비밀번호는 이 PC 에 암호화합니다.'),
+      h('div', { class: 'frame' }, page(structuredClone(c.s))),
+      h('div', { class: 'app foot', 'aria-hidden': 'true' }, h('span', {}, '취소'), h('span', { class: 'solid' }, '저장')))))
+})
+
+const setPressed = (sel, btn) => document.querySelectorAll(sel).forEach((b) => b.setAttribute('aria-pressed', String(b === btn)))
+document.querySelectorAll('[data-theme-set]').forEach((b) => b.addEventListener('click', () => { document.documentElement.dataset.theme = b.dataset.themeSet; setPressed('[data-theme-set]', b) }))
+document.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => { document.documentElement.style.setProperty('--w', `${b.dataset.w}px`); setPressed('[data-w]', b) }))
+const q = new URLSearchParams(location.search)
+if (q.get('theme')) document.querySelector(`[data-theme-set="${q.get('theme')}"]`)?.click()
+if (q.get('w')) document.querySelector(`[data-w="${q.get('w')}"]`)?.click()
+</script>
+</body>
+</html>

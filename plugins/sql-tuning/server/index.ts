@@ -26,6 +26,8 @@ async function main(): Promise<void> {
   const urls = slots.map((slot) => slot.url).filter(Boolean)
   const redactAll = (text: string): string => urls.reduce((out, url) => redact(out, url), text)
   const options = { rowLimit: intEnv('SQL_TUNING_ROW_LIMIT', 50), timeoutMs: intEnv('SQL_TUNING_TIMEOUT_MS', 10_000), compareRows: intEnv('SQL_TUNING_COMPARE_ROWS', 100_000) }
+  // Oracle 11g 용 Instant Client 폴더 — 있으면 thick 모드. 프로세스에 한 번만 정하므로 연결마다가 아니라 하나다
+  const oracleClient = process.env['SQL_TUNING_ORACLE_CLIENT']?.trim() || undefined
   // 쉬면 연결을 닫는다(기본 5분, 0 이면 닫지 않음) — 연결마다 따로 세고, 어댑터는 다음 호출에서 다시 잇는다
   const idleMs = process.env['SQL_TUNING_IDLE_MS'] === '0' ? 0 : intEnv('SQL_TUNING_IDLE_MS', 300_000)
   // 연결마다 접속 수 (기본 1) — 여럿이면 도구 호출이 접속을 하나씩 빌려 동시에 돈다
@@ -40,7 +42,7 @@ async function main(): Promise<void> {
       async adapter(name) {
         const slot = slotOf(name)
         let adapter = adapters.get(slot.name)
-        if (!adapter) adapters.set(slot.name, (adapter = adapterFor(slot.url, { ...options, pool, ...(slot.schema && { schema: slot.schema }) })))
+        if (!adapter) adapters.set(slot.name, (adapter = adapterFor(slot.url, { ...options, pool, ...(slot.schema && { schema: slot.schema }), ...(oracleClient && { oracleClient }) })))
         return adapter
       },
       async close(name) {

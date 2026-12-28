@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildMeta, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
+import { buildMeta, compareMetrics, judgeGain, pct, removeReport, diffLines, hiddenValues, maskBinds, maskLabel, median, parseReport, renderReport, scrub, writeReport } from '../server/report.ts'
 import type { ReportInput } from '../server/report.ts'
 import { createTools } from '../server/tools.ts'
 import type { Adapter } from '../server/types.ts'
@@ -39,6 +39,17 @@ describe('결과서 렌더러', () => {
     expect(html).not.toMatch(/<script|https?:\/\/|<link|<img/)
     expect(html).toContain('prefers-color-scheme:dark')
     expect(html).toContain('@media print')
+  })
+
+  it('buffers 가 있으면 첫 칸은 읽은 블록(중앙값), 표에도 블록 — 없으면 시간 칸 그대로', () => {
+    const withBlocks = { ...win, compare: win.compare.map((set, at) => ({ ...set, original: { ...set.original, buffers: [33551, 40000, 30000][at]! }, candidate: { ...set.candidate, buffers: [6, 9, 3][at]! } })) }
+    const parsed = parseReport(JSON.parse(JSON.stringify(withBlocks)) as Record<string, unknown>)
+    expect(parsed.ok && parsed.input.compare[0]!.original.buffers).toBe(33551)
+    const html = render(withBlocks)
+    // 요약 칸의 읽은 블록은 실측 시간과 같은 대표 세트(원래가 가장 느린 바인드 2)의 값
+    expect(html).toContain('<dt>읽은 블록</dt><dd><span class="was">40,000</span> <span class="arrow">→</span> 9</dd>')
+    expect(html).toContain('<small>33,551 블록</small>')
+    expect(render(win)).not.toContain('<dt>읽은 블록</dt>')
   })
 
   it('적용 보류 — 판정 · 참고 표시 · 원인 · 인덱스 없음, 실패를 숨기지 않는다', () => {
@@ -104,10 +115,10 @@ describe('결과서 렌더러', () => {
     dirs.push(dir)
     const a = await writeReport(dir, '<html>a</html>', new Date(2026, 10, 9, 14, 32, 5), (id) => buildMeta(win, id, at, []))
     const b = await writeReport(dir, '<html>b</html>', new Date(2026, 10, 10, 9, 3, 33), (id) => buildMeta(win, id, at, []))
-    writeFileSync(path.join(dir, 'sql-tuning-reports', '.gitignore-asked'), '')
+    writeFileSync(path.join(dir, '.litecode/plugins/sql-tuning/reports', '.gitignore-asked'), '')
     const idA = path.basename(path.dirname(a))
     expect(await removeReport(dir, idA)).toEqual(expect.arrayContaining(['index.html', 'meta.json']))
-    expect(readdirSync(path.join(dir, 'sql-tuning-reports')).sort()).toEqual(['.gitignore-asked', path.basename(path.dirname(b))].sort())
+    expect(readdirSync(path.join(dir, '.litecode/plugins/sql-tuning/reports')).sort()).toEqual(['.gitignore-asked', path.basename(path.dirname(b))].sort())
   })
 
   it('removeReport — 모양이 틀린 이름 · 없는 결과서 · 링크는 거절하고 아무것도 지우지 않는다', async () => {
@@ -120,10 +131,10 @@ describe('결과서 렌더러', () => {
     const outside = mkdtempSync(path.join(tmpdir(), 'sqlt-out-'))
     dirs.push(outside)
     writeFileSync(path.join(outside, 'keep.txt'), 'x')
-    symlinkSync(outside, path.join(dir, 'sql-tuning-reports', '20261111-111111'))
+    symlinkSync(outside, path.join(dir, '.litecode/plugins/sql-tuning/reports', '20261111-111111'))
     await expect(removeReport(dir, '20261111-111111')).rejects.toThrow(/^unsafe/)
     expect(readFileSync(path.join(outside, 'keep.txt'), 'utf8')).toBe('x')
-    expect(readdirSync(path.join(dir, 'sql-tuning-reports'))).toContain(id)
+    expect(readdirSync(path.join(dir, '.litecode/plugins/sql-tuning/reports'))).toContain(id)
     await expect(removeReport(path.join(dir, 'nothing-here'), id)).rejects.toThrow()
   })
 
@@ -133,12 +144,12 @@ describe('결과서 렌더러', () => {
     const adapter = { async query() { throw new Error('no') } } as unknown as Adapter
     const tools = createTools(async () => adapter, { rowLimit: 5, timeoutMs: 1000, report: { cwd: dir, now: () => at } } as never)
     const made = await tools.find((tool) => tool.name === 'report')!.run({ ...win })
-    const id = /sql-tuning-reports\/([^/\s]+)\//.exec(made.text)![1]!
+    const id = /reports\/([^/\s]+)\//.exec(made.text)![1]!
     const del = tools.find((tool) => tool.name === 'delete_report')!
     const ok = await del.run({ id })
     expect(ok.isError).toBeUndefined()
     expect(ok.text).toContain(`Deleted report ${id}`)
-    expect(readdirSync(path.join(dir, 'sql-tuning-reports')).filter((name) => /^\d/.test(name))).toEqual([])
+    expect(readdirSync(path.join(dir, '.litecode/plugins/sql-tuning/reports')).filter((name) => /^\d/.test(name))).toEqual([])
     expect((await del.run({ id })).isError).toBe(true)
     expect((await del.run({ id: '../x' })).text).toMatch(/^bad-id/)
   })
@@ -296,27 +307,126 @@ describe('입력 검사', () => {
     }
   })
 
-  it('hold 에 인덱스 제안이 오면 빼고 알린다', () => {
-    const parsed = parseReport({ ...hold, index: win.index })
-    expect(parsed.ok && parsed.input.index).toBeUndefined()
-    expect(parsed.ok && parsed.notices.join(' ')).toContain('index was left out')
+  // 지난 실제 튜닝 두 건(2026-12-18 사용자 화면) — 둘 다 "성공" 이 아니었다
+  const side = (ms: number, buffers: number, pga_kb: number) => ({ rows: 12, checksum: 'c', ms, buffers, disk: 0, pga_kb, temp_kb: 0 })
+  const monthly = [{ label: 'a', original: side(111.9, 32331, 511), candidate: side(83.9, 33583, 4813) }]
+  const countOnly = [{ label: 'a', original: side(63.6, 30036, 2662), candidate: side(63, 29488, 0) }]
+  const clear = [{ label: 'a', original: side(1840, 152300, 43264), candidate: side(12, 410, 102) }]
+
+  it('성공 기준 — 시간이나 블록이 20% 넘게(오차 밖으로) 줄고, 블록 · 디스크 · Temp · PGA 를 대가로 치르지 않아야 한다', () => {
+    const metrics = (sets: { original: ReturnType<typeof side>; candidate: ReturnType<typeof side> }[]) => compareMetrics(sets.map((set) => ({ label: 'a', original: { ...set.original, pgaKb: set.original.pga_kb, tempKb: 0 }, candidate: { ...set.candidate, pgaKb: set.candidate.pga_kb, tempKb: 0 } })))
+    expect(judgeGain(metrics(monthly))).toEqual({ gain: true, costs: ['more PGA (511 -> 4813 KB)'] })
+    expect(judgeGain(metrics(countOnly))).toEqual({ gain: false, costs: [] })
+    expect(judgeGain(metrics(clear))).toEqual({ gain: true, costs: [] })
+    expect(judgeGain({ ms: { before: 20, after: 14 } }).gain).toBe(true) // 30% · 6ms
+    expect(judgeGain({ ms: { before: 10, after: 6 } }).gain).toBe(false) // 40% 지만 4ms — 오차
+    expect(judgeGain({ ms: { before: 100, after: 50 }, tempKb: { before: 0, after: 1024 } }).costs).toEqual(['temp spill (0 -> 1024 KB)'])
+    expect(judgeGain({ ms: { before: 100, after: 50 }, buffers: { before: 1000, after: 1200 } }).costs).toEqual(['more buffers (1000 -> 1200)'])
+    expect(judgeGain({ ms: { before: 100, after: 50 }, pgaKb: { before: 100, after: 900 } }).costs).toEqual([]) // 9배지만 1MB 안 — 작다
+  })
+
+  it("성공 기준에 못 미치면 ok 를 거절하고 keep 을 권한다 — 지난 두 건", () => {
+    const base = { ...win, index: undefined }
+    expect(parseReport({ ...base, compare: countOnly })).toMatchObject({ ok: false, error: expect.stringContaining('not clearly faster') })
+    expect(parseReport({ ...base, compare: monthly })).toMatchObject({ ok: false, error: expect.stringContaining('more PGA (511 -> 4813 KB)') })
+    expect(parseReport({ ...base, compare: monthly })).toMatchObject({ ok: false, error: expect.stringContaining("use 'keep'") })
+    expect(parseReport({ ...base, compare: clear }).ok).toBe(true)
+  })
+
+  it('keep — 이유(causes)가 있어야 하고, 결과가 다르면 hold 로, 원래 SQL 의 인덱스 제안은 남긴다', () => {
+    const keep = { ...win, verdict: 'keep', compare: countOnly, causes: ['시간 −0.9% · 블록 −1.8% — 오차 범위'] }
+    expect(parseReport({ ...keep, causes: undefined })).toMatchObject({ ok: false, error: expect.stringContaining('causes is required') })
+    expect(parseReport({ ...keep, compare: hold.compare })).toMatchObject({ ok: false, error: expect.stringContaining("use 'hold'") })
+    const parsed = parseReport(keep)
+    expect(parsed.ok && parsed.input.index).toEqual(win.index)
+    expect(parsed.ok && parsed.input.causes).toEqual(['시간 −0.9% · 블록 −1.8% — 오차 범위'])
+  })
+
+  it('keep 결과서 — "원래 SQL 유지" 로 보이고 빨간 경고 상자 · 적용 보류가 없다', () => {
+    const html = render({ ...win, verdict: 'keep', index: undefined, causes: ['바꿀 만큼 빨라지지 않음'] })
+    expect(html).toContain('<span class="chip off">원래 SQL 유지</span>')
+    expect(html).toContain('<li>바꿀 만큼 빨라지지 않음</li>')
+    expect(html).not.toContain('적용 보류')
+    expect(html).not.toContain('개선 성공')
+    expect(html).not.toContain('고친 SQL 을 코드에 옮긴 뒤의 동작')
+    expect(html).toContain('원래 SQL 을 그대로 두며, 인덱스 변경도 제안하지 않습니다')
+    expect(render({ ...win, verdict: 'keep', causes: ['t'] })).toContain('원래 SQL 기준')
+    expect(buildMeta({ ...win, verdict: 'keep', causes: ['t'] }, 'id', new Date(), [])).toMatchObject({ verdict: 'keep', causes: ['t'] })
+  })
+
+  it('hold 의 인덱스 제안은 for 가 있어야 하고, rewrite 면 빼고 original 이면 남긴다', () => {
+    const missing = parseReport({ ...hold, index: win.index })
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.error).toContain('index.for is required')
+    const rewrite = parseReport({ ...hold, index: { ...win.index, for: 'rewrite' } })
+    expect(rewrite.ok && rewrite.input.index).toBeUndefined()
+    expect(rewrite.ok && rewrite.notices.join(' ')).toContain('index was left out')
+    const original = parseReport({ ...hold, index: { ...win.index, for: 'original' } })
+    expect(original.ok && original.input.index?.for).toBe('original')
+    const html = original.ok ? render(original.input) : ''
+    expect(html).toContain('원래 SQL 기준')
+    expect(html).not.toContain('이번에는 제안이 없습니다')
+  })
+
+  it('ok 에 효과를 재지 않은 인덱스 제안은 빼고, 잰 것은 남긴다', () => {
+    const unmeasured = parseReport({ ...win, index: { ...win.index, effect_verified: false } })
+    expect(unmeasured.ok && unmeasured.input.index).toBeUndefined()
+    expect(unmeasured.ok && unmeasured.notices.join(' ')).toContain('Stop at the rewrite')
+    const measured = parseReport({ ...win, index: { ...win.index, effect_verified: true, effect_note: '개발 DB 에서 확인' } })
+    expect(measured.ok && measured.input.index?.effect_verified).toBe(true)
+  })
+
+  it('설명 칸에 아랍 문자 · 한자 · 가나가 섞이면 거절하고, SQL 칸은 보지 않는다', () => {
+    for (const text of ['조회가 تم 끝났습니다', '一起做 합니다', 'テスト 입니다']) {
+      const bad = parseReport({ ...hold, causes: [text], diff_note: text })
+      expect(bad.ok, text).toBe(false)
+      if (!bad.ok) expect(bad.error).toContain('causes[0] has characters that are neither Korean nor English')
+      if (!bad.ok) expect(bad.error).toContain('diff_note contains characters that are neither Korean nor English')
+    }
+    const sql = parseReport({ ...win, candidate_sql: `${win.candidate_sql} -- 中文 주석` })
+    expect(sql.ok).toBe(true)
   })
 })
 
 describe('파일 쓰기', () => {
-  it('프로젝트 폴더 아래 sql-tuning-reports/<시각>/index.html 로 쓰고 같은 초면 번호를 붙인다', async () => {
+  it('옛 sql-tuning-reports/<시각>/ 을 새 자리로 옮기고, 비면 옛 폴더를 지운다', async () => {
     const cwd = temp()
-    expect(await writeReport(cwd, 'a', at)).toBe('sql-tuning-reports/20261109-143205/index.html')
-    expect(await writeReport(cwd, 'b', at)).toBe('sql-tuning-reports/20261109-143205-2/index.html')
-    expect(readFileSync(path.join(cwd, 'sql-tuning-reports/20261109-143205/index.html'), 'utf8')).toBe('a')
+    const old = path.join(cwd, 'sql-tuning-reports')
+    for (const name of ['20261101-090000', '20261102-090000']) {
+      mkdirSync(path.join(old, name), { recursive: true })
+      writeFileSync(path.join(old, name, 'index.html'), name)
+    }
+    writeFileSync(path.join(old, '.gitignore-asked'), '')
+    await writeReport(cwd, 'new', at)
+    const base = path.join(cwd, '.litecode/plugins/sql-tuning/reports')
+    expect(readdirSync(base).filter((name) => !name.startsWith('.')).sort()).toEqual(['20261101-090000', '20261102-090000', '20261109-143205'])
+    expect(readFileSync(path.join(base, '20261101-090000', 'index.html'), 'utf8')).toBe('20261101-090000')
+    expect(existsSync(old)).toBe(false)
+  })
+
+  it('옛 폴더에 이름이 겹치거나 모르는 것이 있으면 그것은 두고 옛 폴더도 남긴다', async () => {
+    const cwd = temp()
+    const old = path.join(cwd, 'sql-tuning-reports')
+    mkdirSync(path.join(old, '20261101-090000'), { recursive: true })
+    mkdirSync(path.join(cwd, '.litecode/plugins/sql-tuning/reports/20261101-090000'), { recursive: true })
+    writeFileSync(path.join(old, 'memo.txt'), '내 메모')
+    await writeReport(cwd, 'new', at)
+    expect(readdirSync(old).sort()).toEqual(['20261101-090000', 'memo.txt'])
+  })
+
+  it('프로젝트 폴더 아래 .litecode/plugins/sql-tuning/reports/<시각>/index.html 로 쓰고 같은 초면 번호를 붙인다', async () => {
+    const cwd = temp()
+    expect(await writeReport(cwd, 'a', at)).toBe('.litecode/plugins/sql-tuning/reports/20261109-143205/index.html')
+    expect(await writeReport(cwd, 'b', at)).toBe('.litecode/plugins/sql-tuning/reports/20261109-143205-2/index.html')
+    expect(readFileSync(path.join(cwd, '.litecode/plugins/sql-tuning/reports/20261109-143205/index.html'), 'utf8')).toBe('a')
   })
 
   it('결과서 폴더가 프로젝트 밖을 가리키면(심볼릭 링크) 쓰지 않는다', async () => {
     const cwd = temp()
     const outside = temp()
-    symlinkSync(outside, path.join(cwd, 'sql-tuning-reports'))
-    await expect(writeReport(cwd, 'x', at)).rejects.toThrow('outside the project folder')
-    expect(readdirSync(outside)).toEqual([])
+    symlinkSync(outside, path.join(cwd, '.litecode'))
+    await expect(writeReport(cwd, 'x', at)).rejects.toThrow('is a link')
+    expect(readdirSync(outside)).toEqual([]) // 링크를 따라 바깥에 폴더를 만들지 않는다
   })
 })
 
@@ -328,8 +438,8 @@ describe('report 도구', () => {
     const cwd = temp()
     const result = await reportTool(cwd).run(win as unknown as Record<string, unknown>)
     expect(result.isError).toBeUndefined()
-    expect(result.text).toContain('Report written: sql-tuning-reports/20261109-143205/index.html')
-    expect(readFileSync(path.join(cwd, 'sql-tuning-reports/20261109-143205/index.html'), 'utf8')).toContain('SQL 튜닝 최종 결과서')
+    expect(result.text).toContain('Report written: .litecode/plugins/sql-tuning/reports/20261109-143205/index.html')
+    expect(readFileSync(path.join(cwd, '.litecode/plugins/sql-tuning/reports/20261109-143205/index.html'), 'utf8')).toContain('SQL 튜닝 최종 결과서')
   })
 
   it('.gitignore 에 폴더가 없으면 제안만 한 번 하고 파일은 고치지 않는다', async () => {
@@ -343,14 +453,14 @@ describe('report 도구', () => {
 
   it('.gitignore 에 이미 있으면 제안하지 않는다', async () => {
     const cwd = temp()
-    writeFileSync(path.join(cwd, '.gitignore'), 'node_modules/\n/sql-tuning-reports/\n')
+    writeFileSync(path.join(cwd, '.gitignore'), 'node_modules/\n/.litecode/plugins/sql-tuning/reports/\n')
     expect((await reportTool(cwd).run(win as unknown as Record<string, unknown>)).text).not.toContain('.gitignore')
   })
 
   it('접속 주소의 비밀번호 · 호스트가 결과서 파일에 없다', async () => {
     const cwd = temp()
     await reportTool(cwd, { databaseUrl: 'oracle://dev_ro:Pw0rd-xyz@pg.internal.example:1521/shop' }).run({ ...win, source: { file: 'pg.internal.example/Pw0rd-xyz' } } as unknown as Record<string, unknown>)
-    const html = readFileSync(path.join(cwd, 'sql-tuning-reports/20261109-143205/index.html'), 'utf8')
+    const html = readFileSync(path.join(cwd, '.litecode/plugins/sql-tuning/reports/20261109-143205/index.html'), 'utf8')
     for (const secret of ['Pw0rd-xyz', 'pg.internal.example', 'dev_ro']) expect(html).not.toContain(secret)
   })
 
@@ -362,7 +472,7 @@ describe('report 도구', () => {
     ).find((candidate) => candidate.name === 'report')!
     expect((await tool.run(win as unknown as Record<string, unknown>)).text).toBe('Choose a connection: 계정계, 정보계.')
     await tool.run({ ...win, connection: '정보계', source: { file: 'info.internal/Bb-222/acct_ro' } } as unknown as Record<string, unknown>)
-    const dir = path.join(cwd, 'sql-tuning-reports/20261109-143205')
+    const dir = path.join(cwd, '.litecode/plugins/sql-tuning/reports/20261109-143205')
     const html = readFileSync(path.join(dir, 'index.html'), 'utf8')
     expect(html).toContain('연결 정보계')
     for (const secret of ['Aa-111', 'Bb-222', 'acct.internal', 'info.internal', 'acct_ro', 'info_ro']) expect(html).not.toContain(secret)
@@ -376,5 +486,51 @@ describe('report 도구', () => {
     expect(result.text).toContain('report input is not valid')
     expect(result.text).toContain('original_sql is required')
     expect(readdirSync(cwd)).toEqual([])
+  })
+})
+
+describe('측정값 (0.21.0 — 두 줄기 합침)', () => {
+  const side = (ms: number, extra = {}) => ({ rows: 1, checksum: 's', ms, ...extra })
+
+  it('변경 요지의 **굵게** · `코드` 는 태그로, 코드 안의 ** 와 이스케이프는 그대로', () => {
+    const html = render({ ...hold, diff_note: 'OR 을 **세 갈래**로 · `a**b` · **<b>x</b>**' })
+    expect(html).toContain('<strong>세 갈래</strong>')
+    expect(html).toContain('<code>a**b</code>')
+    expect(html).toContain('<strong>&lt;b&gt;x&lt;/b&gt;</strong>')
+  })
+
+  it('디스크 · PGA · Temp — 요약 둘째 줄과 meta.json 에, 모든 묶음에 있을 때만', () => {
+    const input: ReportInput = { ...win, compare: [{ label: 'x', original: side(1840, { buffers: 152300, disk: 14177, pgaKb: 43264, tempKb: 32768 }), candidate: side(12, { buffers: 410, disk: 0, pgaKb: 96, tempKb: 0 }) }] }
+    const html = render(input)
+    expect(html).toContain('<dl class="nums more">')
+    expect(html).toContain('<dt>디스크 읽기</dt><dd><span class="was">14,177</span> <span class="arrow">→</span> 0</dd>')
+    expect(html).toContain('<span class="was">42.3MB</span> <span class="arrow">→</span> 96KB')
+    expect(html).toContain('<span class="was">32MB</span> <span class="arrow">→</span> 0<')
+    expect(buildMeta(input, 'id', at, []).metrics).toEqual({ ms: { before: 1840, after: 12 }, buffers: { before: 152300, after: 410 }, disk: { before: 14177, after: 0 }, pgaKb: { before: 43264, after: 96 }, tempKb: { before: 32768, after: 0 } })
+    expect(compareMetrics([...input.compare, { label: 'y', original: side(1), candidate: side(1) }])).toEqual({ ms: { before: 920.5, after: 6.5 } })
+    expect(render(win)).not.toContain('nums more')
+  })
+
+  it('보류 · 유지에서 늘어난 값은 주의색, 줄어든 값도 초록으로 칠하지 않는다', () => {
+    const input: ReportInput = { ...hold, compare: [{ ...hold.compare[0]!, original: { ...hold.compare[0]!.original, buffers: 100, tempKb: 0 }, candidate: { ...hold.compare[0]!.candidate, buffers: 50, tempKb: 2048 } }] }
+    const html = render(input)
+    expect(html).toContain('<span class="sub ">50% 줄어듦</span>')
+    expect(html).toContain('<span class="sub warn">새로 생김</span>')
+  })
+
+  it('줄어든 비율 — 남은 것이 있으면 100% 라고 쓰지 않는다', () => {
+    expect([pct(152300, 410), pct(1000000, 1), pct(14177, 0), pct(200, 100), pct(0, 5)]).toEqual([99.7, 99.9, 100, 50, 0])
+  })
+
+  it('입력 검사 — disk · pga_kb · temp_kb 를 읽는다(0 도 값이다)', () => {
+    const parsed = parseReport({ ...win, verdict: 'keep', causes: ['차이 없음'], compare: [{ label: 'x', original: { rows: 1, checksum: 's', ms: 1, disk: 5, pga_kb: 10, temp_kb: 0 }, candidate: { rows: 1, checksum: 's', ms: 1 } }] })
+    expect(parsed.ok && parsed.input.compare[0]!.original).toEqual({ rows: 1, checksum: 's', ms: 1, disk: 5, pgaKb: 10, tempKb: 0 })
+  })
+
+  it('중앙값 — 짝수 개의 평균을 정수로 반올림하지 않는다(0.5ms 가 1 로 보이지 않게)', () => {
+    expect(median([0.5, 0.6, 0.5, 0.4], 0.1)).toBe(0.5)
+    expect(median([0.5, 0.6], 0.1)).toBe(0.6)
+    expect(median([3, 4])).toBe(4)
+    expect(median([7, 1, 5])).toBe(5)
   })
 })

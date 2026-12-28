@@ -11,6 +11,8 @@ Answer only in the user's language (Korean for a Korean question). Do not mix in
 
 Do not edit project files (mappers, Java, SQL) either. Show code changes as a diff in the answer, and edit only when the user explicitly asks you to apply them.
 
+This holds even when the project's own instructions (`AGENTS.md`, `CLAUDE.md` or similar) say that a SQL change must be applied or copied to other files, such as one mapper per database. During tuning, never edit or sync those files on your own. List the files that would need the same change, show the diff once, and ask whether to apply it. Edit only after the user says yes in this conversation, and only the files they agreed to.
+
 ## Pick the connection
 
 The user may set up to four named connections (for example 계정계 and 정보계 — sometimes the same database with different accounts). When the tools take a `connection` argument with more than one name, pick the connection from the mapper (its package, datasource or the schema in the SQL) or from what the user said. If you cannot tell, ask the user before calling any tool. Run every tool for one query on the same connection — `compare` the original and the candidate on the connection the query really runs on — and pass the same `connection` to `report`. Say in the answer which connection you used.
@@ -33,6 +35,8 @@ If neither exists, say that no SQL standard is installed, and leave the rule IDs
 - Separately, list the rules the **original** SQL or code violates, with rule IDs, even when they are not the cause of the slowness.
 - When the standard and this skill or the Oracle notes disagree, the standard wins.
 
+**Keeping the original SQL is a normal, valid result.** You do not have to change anything. Propose a change only when a measured candidate is clearly better (see "Clearly better" in step 3). A candidate that only returns the same result, or is a few percent faster, is not a reason to change working code: say "keep the original SQL" and why. Do not keep rewriting to find something to propose.
+
 A fix for one query must not slow down others. So always try the options in this order, and stop at the first one that is enough:
 
 1. **Rewrite the SQL**. This changes only this query.
@@ -52,14 +56,14 @@ If any sign is present, work out a split or merge (step 3) or a structure change
 
 ## Steps
 
-0. **Set the goal.** If the user gave a target (for example "under 1 second"), stop once a measured candidate meets it. When `top_queries` or `captured_sql` shows executions, weigh the load as executions × mean time: a 50 ms query run a million times can matter more than a 10 s query run once. Say which you tuned for.
+0. **Set the goal.** If the user gave a target (for example "under 1 second"), stop once a measured candidate meets it. When `top_queries` or `captured_sql` shows executions, weigh the load as executions × mean time: a 50 ms query run a million times can matter more than a 10 s query run once. To find what to tune first, call `top_queries` with `by: "total"` (the most total time); `by: "elapsed"` lists the slowest single runs. Say which you tuned for.
 1. `explain` the original query. Find the step marked "largest own cost". Note its operation, object and predicates.
    - Then run `runtime_plan` once on the original with a real bind value (captured, or the most frequent one) and set its actual rows against the estimates (see the Oracle notes). When the estimate is off by about 10 times or more at the expensive step, the cause is the estimate (statistics, histogram, bind peeking), not the SQL text: check that first. Use this run as the baseline.
 2. `table_info` for the tables in the expensive steps. Note row counts, distinct counts, existing indexes and statistics age. For a view it returns the definition and base tables; call it again on the base tables.
 3. **Rewrite.** Look for a rewrite that removes the cause. Examples: drop a function on an indexed column when the data allows it; avoid implicit conversion; turn OR into UNION ALL; select only the needed columns; replace a correlated subquery with a join.
    - When a rewrite depends on the data, check the data with `query` first. For example, drop `LOWER(email)` only if `SELECT COUNT(*) FROM t WHERE email <> LOWER(email)` returns 0.
    - `explain` the rewritten query. If the plan is better, run `compare` (original vs rewrite) with **at least 3 bind sets** picked from the statistics: a frequent value, a rare value, and a value with no rows. Add NULL for an optional parameter when the rewrite touches `NVL`, `COALESCE`, `OR` or a dynamic condition, and a boundary value (the first or last day of a range, the exact edge of `BETWEEN`) when it touches a range. Turn literals into bind variables in both queries for this.
-   - The rewrite is acceptable only if every bind set returns the same result (`same result = yes`) and none is clearly slower. **Clearly slower** means more than 10% more buffers, or, when buffers are missing, more than 20% more ms. `compare` already warms up both queries and reports the median of runs in alternating order, so judge its numbers as they are; do not rerun to get a better number.
+   - The rewrite is acceptable only if every bind set returns the same result (`same result = yes`), it is **clearly better**, and none is clearly slower. **Clearly better** means the median time or buffers drop by 20% or more (and by more than 5 ms / 100 buffers), without paying for it: buffers or disk up more than 10%, a new or 10% larger temp spill, or PGA more than doubled (by 1 MB or more). Less than that is not worth a code change: keep the original SQL. The report tool refuses `ok` below this bar. **Clearly slower** means more than 10% more buffers, or, when buffers are missing, more than 20% more ms. Ignore a difference under 100 buffers or under 5 ms — on a small query that is noise, so count it as the same. Also check `temp` and `disk`: a candidate that starts to spill to temp, or reads clearly more from disk, is not a free win even when buffers drop — say so. `compare` already warms up both queries and reports the median of runs in alternating order, so judge its numbers as they are; do not rerun to get a better number.
    - `same result` ignores row order. If it says `yes (order differs)` and the query has `ORDER BY`, paging or the code depends on the order, the candidate is not equivalent.
    - If a run is `partial` (the row cap was reached), the check covers only the first rows: do not accept on that set. Pick binds that return fewer rows, or say so in `limits`.
    - If `compare` warns that a query returned different results on repeated runs, make that query deterministic first (a unique `ORDER BY` for `ROWNUM` or paging; no `SYSDATE` in the result).
@@ -141,7 +145,8 @@ First turn the code into the SQL the database really runs. Then tune it with the
 Answer in the user's language, with these sections:
 
 - **Cause**: one or two sentences, pointing at the plan step.
-- **① SQL rewrite**: works / not enough / not applicable. Give the SQL and the `compare` table if you ran it. For a split, give every step's SQL. For dynamic SQL, add the table with one row per condition combination (better / same / worse).
+- **Conclusion first** when no candidate was clearly better: "keep the original SQL", with the measured numbers that show why. Then the sections below.
+- **① SQL rewrite**: works / not worth it (keep the original) / not enough / not applicable. Give the SQL and the `compare` table if you ran it. For a split, give every step's SQL. For dynamic SQL, add the table with one row per condition combination (better / same / worse).
 - **② Hint**: only if ① was not enough. Same format, plus the plan-fixing risk.
 - **③ Index (proposal)**: only if ① and ② were not enough. Give the DDL, the expected effect (labelled if estimated), and the impact: other queries, write volume, overlapping indexes, and how to verify — give the verification steps from the Oracle notes exactly.
 - **④ Other**: only the items that apply. A structure change (partitioning, normalizing, denormalizing) is a proposal only, with its estimated gain and its cost.
@@ -154,19 +159,24 @@ Answer in the user's language, with these sections:
 
 When a tuning is finished, call `report` once **on your own, without asking** (the tool of the sql-tuning server, like `explain`). It writes one local HTML file in the project folder and returns its path.
 
-- Write it whenever you ran `compare` on a rewritten or hinted candidate — both a success (`ok`) and a rejected candidate (`hold`). If you only analysed the plan and tested no candidate, there is nothing to compare: skip the report and say so in one line. Do not write one before the answer is complete, and write only one per tuning request.
+- Write it whenever you ran `compare` on a rewritten or hinted candidate — a success (`ok`), a decision to keep the original (`keep`) and a rejected candidate (`hold`). If you only analysed the plan and tested no candidate, there is nothing to compare: skip the report and say so in one line. Do not write one before the answer is complete, and write only one per tuning request.
 - Skip it only if the user said not to make reports ("결과서 만들지 마"); remember that for the rest of the conversation.
 
-- Fill it only with values you got from tool output: `compare` (every bind set you ran, with rows, checksum and ms exactly as printed), `explain` (plan lines, costs, the full plan texts), `impact_check` (the index impact). Pass the original and the rewritten SQL as they were tuned; the server builds the diff.
+- Fill it only with values you got from tool output: `compare` (every bind set you ran, with rows, checksum, ms, buffers, disk, pga and temp exactly as printed — copy zeros too, and leave out a number compare did not print), `explain` (plan lines, costs, the full plan texts), `impact_check` (the index impact). Pass the original and the rewritten SQL as they were tuned; the server builds the diff.
 - The top of the report is four short fields a reader skims; the details below come from the tool output. Write each line in plain Korean: one thing per line, plain words instead of jargon (값 종류, not cardinality), each number once, backticks only around names. A line over 80 characters, a line break or markdown is sent back.
   - `conclusion` — the result in one sentence.
-  - `causes` — why it was slow or why the candidate is held, up to 3 lines (required for `hold`).
+  - `causes` — why it was slow, why the candidate is held or why the original stays, up to 3 lines (required for `hold` and `keep`).
   - `tried` — one line per step: `rewrite`, `hint`, `index`, `structure` (the split and structure check — always include it), each with `not_applicable`, `no_effect`, `exists`, `proposed`, `improved` or `check` and a short note with the one number that shows it.
   - `next` — what the user should do next, up to 3 lines.
 - For dynamic SQL, fill `combinations` with one item per condition combination you checked (`better`, `same` or `worse`, with a short note). If any is `worse`, the verdict is `hold`. One `compare` call takes at most 5 bind sets, and the report holds at most 20, so keep the bind sets per combination small.
 - Always add to `limits` that the numbers come from the development database with its row counts (from `table_info`), and that the plan can differ in production when the data volume or statistics differ.
 - Put anything you estimated, not measured, in `estimates` with the reason. An index that does not exist cannot be measured, so `index.effect_verified` is normally `false`. Put what you could not check in `unknown`.
-- `verdict` is `ok` only when every compare set returned the same result. Otherwise use `hold` and fill `causes` honestly, including what you could not check. Never leave out a failed compare set.
+- `verdict`:
+  - `ok`: every compare set returned the same result and the candidate is clearly better (step 3). The tool refuses `ok` otherwise. Stop at the rewrite: leave out `index` unless you measured its effect — the tool drops an unmeasured index with `ok`.
+  - `keep`: the candidate returned the same result but is not clearly better, or pays for its gain (more buffers, disk, temp or PGA). The original SQL stays. Fill `causes` with why, using the numbers (for example "시간 −0.9% · 블록 −1.8%: 오차 안"). You may still give `index` when you propose an index for the original SQL.
+  - `hold`: the candidate is wrong — a compare set returned different rows, or a condition combination got worse. Fill `causes` honestly, including what you could not check. If you still propose an index for the original SQL, set `index.for` to `original`; an index for the held candidate (`rewrite`) is left out.
+  - Never leave out a failed compare set.
 - Fill `standard` and `rules` only from the standard you actually read; if none is installed, omit both.
 - Use no personal data: do not put real names, emails or other values in `label`, and keep literals with personal data out of the SQL (use bind variables). Never put passwords or connection details anywhere. The server hides string bind values and connection details, but it cannot know what else is personal.
+- Write every text field in Korean. The tool refuses a field that contains other scripts (Arabic, Chinese characters, kana and so on); SQL, plans and DDL are not checked.
 - If the tool returns an error, fix the named fields from the tool results; do not invent values. Do not say the report exists until the tool result shows its path, then tell the user that path. If the result suggests adding the folder to `.gitignore`, ask the user; do not edit the file yourself.

@@ -49,7 +49,7 @@ const BINDS_ARG = { description: 'Bind values — an array for positional (:1, :
 
 const RUN_SIDE = {
   type: 'object',
-  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' } },
+  properties: { rows: { type: 'number', description: 'Row count from compare.' }, checksum: { type: 'string', description: 'Checksum text from compare, as printed.' }, ms: { type: 'number', description: 'Milliseconds from compare.' }, buffers: { type: 'number', description: 'Buffers from compare, as printed. Always copy them when compare printed them — they are the main measure on Oracle.' }, disk: { type: 'number', description: 'Disk reads (blocks) from compare, as printed. Copy when printed, also 0.' }, pga_kb: { type: 'number', description: 'pga from compare in KB. Copy when printed, also 0.' }, temp_kb: { type: 'number', description: 'temp from compare in KB. Copy when printed, also 0.' } },
   required: ['rows', 'checksum', 'ms'],
 }
 const PLAN_SIDE = { type: 'object', properties: { op: { type: 'string', description: 'Plan operation as printed, e.g. TABLE ACCESS FULL ORDERS.' }, detail: { type: 'string', description: 'Rows and cost as printed, e.g. "1,800,000 rows, cost 3,940".' } }, required: ['op'] }
@@ -60,7 +60,7 @@ const LINE = (what: string) => ({ type: 'string', maxLength: LINE_MAX, descripti
 const REPORT_SCHEMA = {
   type: 'object',
   properties: {
-    verdict: { type: 'string', enum: ['ok', 'hold'], description: "'ok' = rewrite improved and every compare set returned the same result. 'hold' = do not apply (results differ, or not an improvement); causes are then required." },
+    verdict: { type: 'string', enum: ['ok', 'hold', 'keep'], description: "'ok' = use the candidate: every compare set returned the same result and it is clearly faster (time or buffers down 20% or more) without paying with more buffers, disk, temp or PGA. 'keep' = keep the original SQL: the candidate is correct but not worth changing the code for — a normal, valid result; causes (why it stays) are required, and an index proposal for the original SQL may still be given. 'hold' = the candidate is wrong (results differ, or a condition combination got worse); causes are required." },
     target: { type: 'string', description: 'What was tuned, e.g. OrderMapper.selectRecentOrders.' },
     kind: { type: 'string', description: 'e.g. "MyBatis mapper", "JPA @Query", "SQL".' },
     project: { type: 'string' },
@@ -70,7 +70,7 @@ const REPORT_SCHEMA = {
     original_sql: { type: 'string', description: 'The original SQL, exactly as tuned. The report shows it; the server builds the line diff.' },
     candidate_sql: { type: 'string', description: 'The rewritten (or hinted) SQL. Use bind variables, not literals with personal data — SQL text is shown as is.' },
     conclusion: LINE('Shown first, beside the verdict: the result in one sentence, e.g. "SQL 문제가 아니라 데이터 분포 문제라, SQL 을 고쳐서는 빨라지지 않습니다."'),
-    causes: { type: 'array', maxItems: 3, items: LINE('One cause per line.'), description: "Why it was slow (or why the candidate is held), one thing per line, at most 3. Required when verdict is 'hold' — then include what went wrong and what you could not check." },
+    causes: { type: 'array', maxItems: 3, items: LINE('One cause per line.'), description: "Why it was slow (or why the candidate is held), one thing per line, at most 3. Required when verdict is 'hold' (what went wrong, and what you could not check) or 'keep' (why the original SQL stays)." },
     tried: {
       type: 'array',
       minItems: 1,
@@ -103,8 +103,8 @@ const REPORT_SCHEMA = {
     },
     index: {
       type: 'object',
-      description: "Index proposal (verdict 'ok' only). Proposal only — nothing was created.",
-      properties: { ddl: { type: 'string' }, write_load: LEVEL_NOTE('Write volume from impact_check.'), other_queries: LEVEL_NOTE('Other recorded queries and overlapping indexes from impact_check.'), effect_verified: { type: 'boolean', description: 'true only if you measured the effect. An index that does not exist cannot be measured, so normally false.' }, effect_note: { type: 'string' } },
+      description: "Index proposal. Proposal only — nothing was created. With 'ok' it is dropped unless effect_verified (stop at the rewrite when it already clears the bar). With 'keep' it is for the original SQL. With 'hold' set for: 'original' to keep an index for the original SQL.",
+      properties: { ddl: { type: 'string' }, for: { type: 'string', enum: ['original', 'rewrite'], description: "Which SQL the index serves. Required with verdict 'hold'." }, write_load: LEVEL_NOTE('Write volume from impact_check.'), other_queries: LEVEL_NOTE('Other recorded queries and overlapping indexes from impact_check.'), effect_verified: { type: 'boolean', description: 'true only if you measured the effect. An index that does not exist cannot be measured, so normally false.' }, effect_note: { type: 'string' } },
       required: ['ddl', 'write_load', 'other_queries', 'effect_verified'],
     },
     standard: { type: 'object', description: 'The company SQL standard you used. Omit when none is installed — the report then says "no standard verdict".', properties: { file: { type: 'string' }, rules_total: { type: 'number' } }, required: ['file'] },
@@ -237,12 +237,18 @@ export const COMPARE_ROUNDS = 3
 
 const median = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!
 
-/** 같은 쿼리를 여러 번 잰 값 하나로 — 시간 · 버퍼는 중앙값, 결과가 회마다 다르면 unstable */
+/** 못 읽을 수 있는 지표(V$ 권한이 없을 때) — 모든 회에 있을 때만 값으로 친다 */
+const OPTIONAL_METRICS = ['buffers', 'disk', 'pgaKb', 'tempKb'] as const
+
+/** 같은 쿼리를 여러 번 잰 값 하나로 — 시간 · 지표는 중앙값, 결과가 회마다 다르면 unstable */
 function summarize(runs: RunStats[]): RunStats {
-  const { buffers: _buffers, ...last } = runs[runs.length - 1]!
-  const buffers = runs.every((run) => run.buffers !== undefined) ? median(runs.map((run) => run.buffers!)) : undefined
+  const last = { ...runs[runs.length - 1]! }
+  for (const key of OPTIONAL_METRICS) {
+    if (runs.every((run) => run[key] !== undefined)) last[key] = median(runs.map((run) => run[key]!))
+    else delete last[key]
+  }
   const unstable = runs.some((run) => run.checksum !== last.checksum || run.rows !== last.rows)
-  return { ...last, ms: median(runs.map((run) => run.ms)), ...(buffers !== undefined && { buffers }), ...(unstable && { unstable }) }
+  return { ...last, ms: median(runs.map((run) => run.ms)), ...(unstable && { unstable }) }
 }
 
 /** 데우기 한 번씩(재지 않음) → 번갈아(원래 먼저 · 후보 먼저) COMPARE_ROUNDS 번 → 중앙값. 먼저 돈 쪽만 하드 파스 · 디스크 읽기를 떠안지 않게 */
@@ -271,7 +277,7 @@ export interface CompareRow {
   candidate: RunStats
 }
 
-const stat = (run: RunStats): string => `${num(run.rows)}${run.partial ? '+' : ''} rows · ${run.ms}ms${run.buffers !== undefined ? ` · ${num(run.buffers)} buffers` : ''}${run.checksum ? ` · sum ${run.checksum.slice(0, 8)}` : ''}`
+const stat = (run: RunStats): string => `${num(run.rows)}${run.partial ? '+' : ''} rows · ${run.ms}ms${run.buffers !== undefined ? ` · ${num(run.buffers)} buffers` : ''}${run.disk !== undefined ? ` · ${num(run.disk)} disk` : ''}${run.pgaKb !== undefined ? ` · pga ${run.pgaKb}KB` : ''}${run.tempKb !== undefined ? ` · temp ${run.tempKb}KB` : ''}${run.checksum ? ` · sum ${run.checksum.slice(0, 8)}` : ''}`
 
 export function formatCompare(rows: CompareRow[]): string {
   const lines = ['Comparison (both queries were executed; rows discarded, only counts and checksums kept):', '', 'binds | original | candidate | same result']
@@ -292,7 +298,7 @@ export function formatCompare(rows: CompareRow[]): string {
   if (rows.some((row) => row.original.unstable || row.candidate.unstable)) lines.push('', 'WARNING: a query returned different results on repeated runs with the same binds (for example ROWNUM or paging without a unique ORDER BY, or SYSDATE). The result check cannot be trusted until that query is deterministic.')
   if (rows.some((row) => row.original.partial || row.candidate.partial)) lines.push('', 'NOTE: a run stopped at the row cap, so the result check covers only the first rows. Do not accept the candidate on a partial set: pick binds that return fewer rows, or say so in limits.')
   if (rows.some((row) => row.original.ordered !== undefined && row.candidate.ordered !== undefined && row.original.ordered !== row.candidate.ordered && row.original.checksum === row.candidate.checksum)) lines.push('', 'NOTE: same rows, different row order. This matters when the query has ORDER BY or paging — then the candidate is not equivalent.')
-  lines.push('', `Each query ran once to warm up (not measured), then ${COMPARE_ROUNDS} times alternating which runs first; ms and buffers are the median. Timings include fetching all rows; buffers (Oracle) are the steadier measure.`)
+  lines.push('', `Each query ran once to warm up (not measured), then ${COMPARE_ROUNDS} times alternating which runs first; every number is the median. Timings include fetching all rows; buffers are the steadier measure. disk = blocks read from disk even after the warm-up (0 = served from cache), pga = sort/hash memory, temp = spilled to disk (0 = fitted in memory).`)
   return lines.join('\n')
 }
 
@@ -390,11 +396,11 @@ export function createTools(source: (() => Promise<Adapter>) | Connections, opti
     },
     {
       name: 'top_queries',
-      description: 'List the slowest or most frequent queries recorded by the database (V$SQLAREA).',
-      inputSchema: withConnection({ type: 'object', properties: { by: { type: 'string', enum: ['elapsed', 'cpu', 'executions'], default: 'elapsed' }, limit: { type: 'number', default: 10 } } }),
+      description: "List the queries recorded by the database (V$SQLAREA). by: 'elapsed' = slowest per run, 'total' = most total time (executions × mean — the overall load), 'cpu' = most total CPU, 'executions' = most frequent.",
+      inputSchema: withConnection({ type: 'object', properties: { by: { type: 'string', enum: ['elapsed', 'total', 'cpu', 'executions'], default: 'elapsed' }, limit: { type: 'number', default: 10 } } }),
       run: onConnection(async (args, name) => {
         const by = (args['by'] ?? 'elapsed') as TopBy
-        if (!['elapsed', 'cpu', 'executions'].includes(by)) return fail('by must be elapsed, cpu or executions.')
+        if (!['elapsed', 'total', 'cpu', 'executions'].includes(by)) return fail('by must be elapsed, total, cpu or executions.')
         const limit = Math.min(Math.max(Math.trunc(Number(args['limit'] ?? 10)) || 10, 1), 50)
         return { text: formatTop(await timed(name, (db) => db.topQueries(by, limit)), by) }
       }),
@@ -474,7 +480,7 @@ export function createTools(source: (() => Promise<Adapter>) | Connections, opti
     {
       name: 'report',
       description:
-        'Write the final tuning report as one HTML file in the project folder (sql-tuning-reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length. The top of the report is conclusion, causes, tried and next: short lines a reader skims — one thing per line, plain Korean words instead of jargon (값 종류 rather than cardinality), each number once, backticks only around names. Lines that are too long or use markdown are sent back.',
+        'Write the final tuning report as one HTML file in the project folder (.litecode/plugins/sql-tuning/reports/<time>/index.html) and return its path. Call it once, on your own without asking, after tuning is finished and at least one candidate was run with compare — unless the user said not to make reports. Fill it only with values from explain, compare and impact_check; label estimates. It never contains passwords, connection details or data rows, and string bind values are reduced to their length. The top of the report is conclusion, causes, tried and next: short lines a reader skims — one thing per line, plain Korean words instead of jargon (값 종류 rather than cardinality), each number once, backticks only around names. Lines that are too long or use markdown are sent back.',
       inputSchema: names.length > 0 ? withConnection(REPORT_SCHEMA) : REPORT_SCHEMA,
       run: onConnection(async (args, name) => {
         // 결과서에는 연결 이름만(주소 · 계정 없음) — 이름 없는 연결 하나면 적지 않는다
@@ -495,7 +501,7 @@ export function createTools(source: (() => Promise<Adapter>) | Connections, opti
     },
     {
       name: 'delete_report',
-      description: 'Panel only (after the user confirmed): delete one saved tuning report folder (sql-tuning-reports/<id>/). Not for the AI — never call it yourself.',
+      description: 'Panel only (after the user confirmed): delete one saved tuning report folder (.litecode/plugins/sql-tuning/reports/<id>/). Not for the AI — never call it yourself.',
       inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Report folder name, for example 20261110-090333.' } }, required: ['id'] },
       async run(args) {
         try {

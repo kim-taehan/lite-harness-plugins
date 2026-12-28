@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL 튜닝 이력 목록 시안 2안</title>
+<style>
+/* 토큰은 .interface-design/system.md 그대로. 새 색 없음 */
+:root{--paper:#eef0f4;--sheet:#ffffff;--well:#f5f6f9;--rule:rgba(20,28,46,.10);--rule-strong:rgba(20,28,46,.18);--ink:#141a29;--ink-2:#566077;--ink-3:#8a93a6;--probe:#2d4fd6;--probe-wash:#eef1fd;--probe-ring:rgba(45,79,214,.28);--pass:#167a3f;--pass-wash:#e4f5ea;--bad:#c0332b;--bad-wash:#fdecea;--warn:#8a5200;--warn-wash:#fff6e8;--lift-sm:0 0 0 1px rgba(20,28,46,.06),0 2px 4px -1px rgba(20,28,46,.06),0 16px 32px -10px rgba(20,28,46,.26);--ease:cubic-bezier(.23,1,.32,1);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--probe-ring:rgba(143,164,255,.35);--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;--warn:#f0a53a;--warn-wash:rgba(240,165,58,.14);--lift-sm:0 0 0 1px rgba(255,255,255,.08),0 16px 32px -10px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme=dark]{--paper:#0e1118;--sheet:#161b26;--well:#1b2130;--rule:rgba(255,255,255,.08);--rule-strong:rgba(255,255,255,.16);--ink:#e9ecf4;--ink-2:#a2abc0;--ink-3:#6e788f;--probe:#8fa4ff;--probe-wash:#1f2745;--probe-ring:rgba(143,164,255,.35);--pass:#63d28f;--pass-wash:#15301f;--bad:#f2928b;--bad-wash:#3a1e1c;--warn:#f0a53a;--warn-wash:rgba(240,165,58,.14);--lift-sm:0 0 0 1px rgba(255,255,255,.08),0 16px 32px -10px rgba(0,0,0,.7);color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;font-variant-numeric:tabular-nums;word-break:keep-all}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--probe);outline-offset:2px}
+p{margin:0;text-wrap:pretty}
+svg.i{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ───────── 시안 껍데기 (구현 대상 아님) ───────── */
+.mk{padding:20px 16px 12px;max-width:1232px;margin:0 auto}
+.mk h1{margin:0 0 4px;font-size:19px;line-height:1.25;font-weight:700;letter-spacing:-.018em}
+.mk p{color:var(--ink-2);font-size:12.5px;max-width:72ch}
+.mk .ctl{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px}
+.mk label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-2)}
+.mk select{height:30px;padding:0 6px;border-radius:8px;border:1px solid var(--rule-strong);background:var(--sheet);color:var(--ink);font-size:12.5px}
+.plan{max-width:1200px;margin:0 auto;padding-bottom:28px}
+.plan>.cap{padding:16px 16px 0;max-width:calc(72ch + 32px)}
+.plan>.cap h2{margin:0;font-size:14.5px;font-weight:650}
+.plan>.cap p{font-size:12.5px;color:var(--ink-2)}
+.panel{margin:0 auto 0 0}
+
+/* ───────── 공통 ───────── */
+.panel{container-type:inline-size;padding:16px;min-width:0}
+.card{background:var(--sheet);border-radius:12px;box-shadow:0 0 0 1px var(--rule);min-width:0;overflow:clip}
+.hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 8px 0 16px;min-height:42px}
+.hd h3{margin:0;font-size:14.5px;font-weight:650;white-space:nowrap}
+.fresh{display:flex;align-items:center;gap:2px;font-size:12px;color:var(--ink-2);min-width:0}
+.ib{flex:none;display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:8px;background:none;color:var(--ink-2);transition:background-color .15s,color .15s,transform .12s var(--ease)}
+.ib:hover{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}
+.ib:active{transform:scale(.94)}
+.ib:disabled{cursor:default}
+.ib.trash:hover{color:var(--bad);background:var(--bad-wash)}
+.turn svg{animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 거르기 = 개수 = 표시 읽는 법. 한 줄이 세 일을 한다 */
+.bar{display:flex;align-items:stretch;justify-content:space-between;gap:8px;padding:0 10px 0 16px;box-shadow:inset 0 -1px 0 var(--rule)}
+.tabs{display:flex;gap:16px}
+.tabs button{position:relative;display:inline-flex;align-items:center;gap:5px;height:40px;padding:0;border:0;background:none;color:var(--ink-2);font-size:12.5px;white-space:nowrap;transition:color .15s}
+.tabs button:hover{color:var(--ink)}
+.tabs button:active{opacity:.7}
+.tabs button::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform:scaleX(0);transition:transform .16s var(--ease)}
+.tabs button[aria-pressed=true]{color:var(--ink);font-weight:650}
+.tabs button[aria-pressed=true]::after{transform:none}
+.sort{align-self:center;height:32px;padding:0 4px;border:0;border-radius:8px;background:transparent;color:var(--ink-2);font-size:12.5px;max-width:104px}
+.sort option{background:var(--sheet);color:var(--ink)}
+.sort:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 7%,transparent)}
+
+/* 판정 표시 — 모양이 다르다(✓ · 세로줄 둘 = 멈춤 · 빈 원) */
+.v{flex:none;width:16px;height:16px;border-radius:50%;display:inline-grid;place-items:center}
+.v svg{width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
+.v.ok{background:var(--pass-wash);color:var(--pass)}
+.v.hold{background:var(--warn-wash);color:var(--warn);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 30%,transparent)}
+.v.dim{box-shadow:inset 0 0 0 1px var(--rule-strong);color:var(--ink-2)}
+
+/* 값의 변화 — 가운데 부호가 뜻을 말한다: → 바뀜, = 그대로 */
+.ch{white-space:nowrap}
+.ch s{text-decoration:none;color:var(--ink-2)}
+.ch i{font-style:normal;color:var(--ink-3);padding:0 .3em}
+.ch b{font-weight:650;color:var(--ink)}
+.ch small{font-size:.75em;font-weight:500;color:var(--ink-2);margin-left:1px}
+.up{color:var(--pass)}.down{color:var(--bad)}.flat{color:var(--ink-2)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border:0;border-radius:8px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--rule-strong);font-size:12.5px;font-weight:600;white-space:nowrap;transition:transform .12s var(--ease),background-color .15s,filter .15s,color .15s}
+.btn:hover{background:var(--well)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn.tint{background:var(--probe-wash);color:var(--probe);box-shadow:inset 0 0 0 1px var(--probe-ring)}
+.btn.tint:hover{box-shadow:inset 0 0 0 1px var(--probe)}
+.btn.quiet{background:none;box-shadow:none;color:var(--ink-2);font-weight:500}
+.btn.quiet:hover{background:var(--bad-wash);color:var(--bad)}
+.btn.solid{background:var(--bad);color:var(--sheet);box-shadow:none}
+.btn.solid:hover{filter:brightness(1.08)}
+.lk{border:0;background:none;padding:0 6px;height:32px;border-radius:8px;color:var(--probe);font-size:12.5px;font-weight:500;white-space:nowrap}
+.lk:hover{background:var(--probe-wash)}
+.lk:active{opacity:.7}
+.confirm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:12px;border-radius:8px;background:var(--bad-wash);font-size:12.5px}
+.confirm>div:first-child{flex:1 1 220px;min-width:0}
+.confirm b{display:block;color:var(--bad);font-weight:650}
+.confirm .a{display:flex;gap:6px;margin-left:auto}
+.new{color:var(--probe);font-size:11.5px;font-weight:650;margin-left:6px}
+.blank{padding:28px 16px 30px;display:grid;gap:6px;justify-items:start}
+.blank b{font-size:13.5px;font-weight:650}
+.blank p{font-size:12.5px;color:var(--ink-2);max-width:54ch}
+.blank q{quotes:none;margin-top:6px;padding-left:12px;border-left:2px solid var(--rule-strong);font-size:12.5px;color:var(--ink);overflow-wrap:anywhere}
+.blank .btn{margin-top:8px}
+.blank.err b{color:var(--bad)}
+.more{padding:12px 16px;font-size:12px;color:var(--ink-2);border-top:1px solid var(--rule)}
+.wait{display:flex;align-items:center;gap:10px;padding:26px 16px;color:var(--ink-2);font-size:12.5px}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--rule-strong);border-top-color:var(--probe);animation:spin .8s linear infinite;flex:none}
+.toast{position:fixed;left:16px;right:16px;bottom:16px;max-width:420px;margin:auto;display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:12px;background:var(--sheet);box-shadow:var(--lift-sm);font-size:12.5px;z-index:9}
+ul{list-style:none;margin:0;padding:0}
+
+/* ───────── 1안 · 잰 값이 오른쪽에 선다 ───────── */
+.a .r{border-top:1px solid var(--rule)}
+.a .r:first-child{border-top:0}
+.a .row{position:relative;display:grid;grid-template-columns:16px minmax(0,1fr) auto 14px;column-gap:10px;align-items:start;padding:10px 10px 10px 14px;transition:background-color .15s}
+.a .row:hover{background:var(--well)}
+.a .row:active{background:color-mix(in srgb,var(--ink) 6%,var(--sheet))}
+.a .row>.v{margin-top:3px}
+.a .tg{display:block;width:100%;padding:0;border:0;background:none;text-align:left;font-size:13.5px;font-weight:600;line-height:22px;letter-spacing:-.01em;overflow-wrap:anywhere}
+.a .tg span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.a .tg::after{content:"";position:absolute;inset:0}
+.a .tg:focus-visible{outline:0}
+.a .tg:focus-visible::after{outline:2px solid var(--probe);outline-offset:-2px;border-radius:8px}
+.a .sub{font-size:12px;line-height:18px;color:var(--ink-2);display:flex;min-width:0;white-space:nowrap}
+.a .sub .memo{display:none}
+.a .sub .d{flex:none}
+.a .sub .w{overflow:hidden;text-overflow:ellipsis}
+.a .who{display:contents}
+.a .sub{grid-column:2/4;grid-row:2}
+.a .sub .nr{margin-left:auto;padding-left:10px;flex:none}
+.a .m{text-align:right;min-width:0;grid-column:3;grid-row:1}
+.a .cv{grid-column:4;grid-row:1}
+.a .m .ch{display:block;font-size:13px;line-height:22px}
+.a .m .ch b{font-size:17px;font-weight:700;letter-spacing:-.02em}
+.a .m .ch small{font-size:12px}
+.a .m .sb{display:block;font-size:12px;line-height:18px;color:var(--ink-2);white-space:nowrap}
+.a .m .say{display:block;font-size:13px;line-height:22px;font-weight:650;white-space:nowrap}
+.a .m .say.none{font-weight:400;color:var(--ink-2);font-size:12.5px}
+.a .m.blk,.a .m .sb,.a .row>.lk,.a .clk{display:none}
+.a .todo{grid-column:2/-1;margin-top:2px;font-size:12px;line-height:18px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.a .todo b{font-weight:650;color:var(--warn);margin-right:6px}
+.a .todo b.ix{color:var(--ink);font-weight:500}
+.a .cv{margin-top:4px;width:14px;height:14px;color:var(--ink-3);transition:transform .16s var(--ease)}
+.a .open .cv{transform:rotate(180deg)}
+.a .open .todo{display:none}
+.a .dt{padding:4px 14px 16px;display:grid;gap:14px}
+.a .say2{display:grid;gap:10px;font-size:12.5px;color:var(--ink-2);align-content:start}
+.a .say2 b{display:block;color:var(--ink);font-weight:650}
+.a .say2 .h b{color:var(--warn)}
+.a .say2 p{max-width:62ch;overflow-wrap:anywhere}
+.mt{display:grid;grid-template-columns:auto auto auto auto minmax(0,auto);justify-content:start;align-content:start;column-gap:7px;row-gap:5px;margin:0;font-size:12.5px;line-height:20px;align-items:baseline}
+.mt>div{display:contents}
+.mt dt{color:var(--ink-2);padding-right:7px;white-space:nowrap}
+.mt dd{margin:0;text-align:right;white-space:nowrap}
+.mt .o{color:var(--ink-2)}
+.mt .s{color:var(--ink-3);text-align:center}
+.mt .n{font-weight:600;text-align:left}
+.mt .p{padding-left:6px;font-size:12px}
+.mt .none{grid-column:2/-1;text-align:left;color:var(--ink-2)}
+.mt .lead dt{color:var(--ink);font-weight:600}
+.mt .lead .n{font-weight:700}
+.mt .gap dt,.mt .gap dd{margin-top:5px}
+.ft{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ft .quiet{margin-right:-12px}
+@container (min-width:640px){
+  .a .row{grid-template-columns:16px minmax(0,1fr) 148px 168px auto 14px;column-gap:14px;padding:11px 14px 11px 16px}
+  .a .m.blk{display:block}
+  .a .m.blk .ch b{font-size:14px;font-weight:600;letter-spacing:0}
+  .a .who{display:block;min-width:0}
+  .a .sub .nr{display:none}
+  .a .m .sb{display:block}
+  .a .m.blk{grid-column:4}
+  .a .row>.lk{grid-column:5;grid-row:1}
+  .a .cv{grid-column:6}
+  .a .clk{display:inline}
+  .a .m.span{grid-column:3/5}
+  .a .row>.lk{display:block;position:relative;z-index:1;margin:-5px -6px -5px 0}
+  .a .todo{grid-column:2/5}
+  .a .sub .memo{display:inline;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .a .sub .w{flex:none;max-width:50%}
+  .a .dt{grid-template-columns:auto minmax(0,1fr);gap:16px 44px;padding:6px 16px 18px 46px}
+  .a .dt .ft,.a .dt .confirm{grid-column:1/-1}
+  .a .dt.solo{grid-template-columns:minmax(0,1fr)}
+}
+
+/* ───────── 2안 · 결론 한마디가 먼저, 날짜로 묶는다 ───────── */
+.b .day{margin:0;padding:18px 16px 2px;font-size:12px;font-weight:600;color:var(--ink-2)}
+.b section+section .day{border-top:1px solid var(--rule);margin-top:10px}
+.b .r{padding:10px 8px 10px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px}
+.b .c{font-size:17px;line-height:24px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:7px}
+.b .c.none{font-size:14.5px;font-weight:600;color:var(--ink-2);letter-spacing:0}
+.b .c.hold{color:var(--warn)}
+.b .x{display:flex;align-items:center;margin-top:-4px}
+.b .w{grid-column:1/-1;min-width:0;display:grid;gap:3px;padding-right:8px}
+.b .tg{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.b .tg span{color:var(--ink-2);font-weight:400}
+.b .ln{display:flex;flex-wrap:wrap;gap:0 14px;font-size:12.5px;color:var(--ink-2)}
+.b .ln>span{white-space:nowrap}
+.b .ln.s{font-size:12px}
+.b .ln.s .ch b{font-weight:500;color:var(--ink-2)}
+.b .ln.s b.ix{font-weight:500;color:var(--ink)}
+.b .why{font-size:12.5px;color:var(--ink-2);max-width:70ch;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.b .why b{color:var(--ink);font-weight:600}
+.b .confirm{grid-column:1/-1;margin:8px 8px 2px 0}
+@container (min-width:640px){
+  .b .r{grid-template-columns:156px minmax(0,1fr) auto;column-gap:16px;padding-right:10px}
+  .b .w{grid-column:2;grid-row:1}
+  .b .x{grid-column:3;grid-row:1;align-self:start}
+  .b .c{align-self:start;font-size:16px;line-height:22px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header class="mk">
+  <h1>튜닝 이력 목록 시안</h1>
+  <p>대상 이름은 실제, 숫자와 설명 글은 예시입니다. 추천은 1안입니다.</p>
+  <div class="ctl">
+    <label>보기<select id="c-plan"><option value="both">두 안 모두</option><option value="a">1안</option><option value="b">2안</option></select></label>
+    <label>폭<select id="c-w"><option value="">창에 맞춤</option><option value="360">360</option><option value="520">520</option><option value="900">900</option></select></label>
+    <label>테마<select id="c-t"><option value="">시스템</option><option value="light">라이트</option><option value="dark">다크</option></select></label>
+    <label>상태<select id="c-s"><option value="base">기본</option><option value="many">30줄</option><option value="new">새 결과서 들어옴</option><option value="loading">읽는 중</option><option value="empty">비어 있음</option><option value="error">읽기 오류</option><option value="stale">다시 읽기 실패</option><option value="delfail">삭제 실패</option></select></label>
+  </div>
+</header>
+<main>
+  <section class="plan" id="pa"><div class="cap"><h2>1안 (추천): 잰 값이 오른쪽에 선다</h2><p>이름은 왼쪽, 시간은 오른쪽 한 줄에 맞춰 위아래로 훑습니다. 나머지는 줄을 눌러 펼칩니다.</p></div><div class="panel a"></div></section>
+  <section class="plan" id="pb"><div class="cap"><h2>2안: 결론 한마디가 먼저</h2><p>날짜로 묶고, 줄마다 결론부터 읽습니다. 접힌 것 없이 지표와 보류 이유가 다 보입니다.</p></div><div class="panel b"></div></section>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+// 줄 데이터는 meta.json 모양 그대로: metrics { ms, buffers?, disk?, pgaKb?, tempKb? } — 없으면 없는 것이다
+const M = (b, a) => ({ before: b, after: a })
+const BASE = [
+  { id: 1, verdict: 'ok', group: 'EgovArticle', name: 'selectArticleList', memo: '게시판 BBSMSTR_900000000001, 글 25만 건 · Oracle 변형', day: '오늘', time: '15:04', same: 2, sets: 2, index: true, cost: M(15945, 198001),
+    metrics: { ms: M(1840, 12), buffers: M(152300, 410), disk: M(14177, 96), pgaKb: M(43008, 102), tempKb: M(18432, 0) } },
+  { id: 2, verdict: 'hold', group: 'AdressBookDAO', name: 'selectAdressBookListCnt', memo: 'EgovAdbk_SQL_altibase.xml, 8종 DB 바리언트 WHERE 절 동일', day: '어제', time: '15:24', same: 8, sets: 8, cost: M(2, 8),
+    cause: { title: '테이블 0행 — 측정 가능한 개선 없음', text: 'COMTNADBKMANAGE 에 데이터가 없어 어떤 SQL 로 바꿔도 잴 수 있는 이득이 없습니다. 데이터가 있는 DB 에서 다시 튜닝해 보세요.' },
+    metrics: { ms: M(0.5, 0.5), buffers: M(0, 0), disk: M(0, 0), pgaKb: M(0, 0), tempKb: M(0, 0) } },
+  { id: 3, verdict: 'hold', group: '', name: 'ORDERS 월별 집계', memo: '최근 12개월, 지점별 합계', day: '12-15', time: '11:40', same: 2, sets: 3, differs: true,
+    cause: { title: '주문이 없는 달이 결과에서 빠짐', text: '조건 3개 중 1개에서 고친 SQL 의 행 수가 원본과 다릅니다. 외부 조인이 내부 조인으로 바뀐 것이 원인입니다.' },
+    metrics: { ms: M(2310, 640), buffers: M(88400, 21050), disk: M(5120, 1204), pgaKb: M(12288, 9216), tempKb: M(0, 0) } },
+  { id: 4, verdict: 'hold', group: 'OrderMapper', name: 'findStockByItem', memo: '재고 조회, 상품 1건', day: '12-12', time: '17:02', same: 4, sets: 4, extra: true,
+    cause: { title: '고친 SQL 이 더 많이 읽음', text: '해시 조인으로 바뀌면서 작은 조회에도 재고 테이블 전체를 읽습니다. 원래 SQL 을 그대로 두세요.' },
+    metrics: { ms: M(48, 131), buffers: M(3920, 12480), disk: M(0, 210), pgaKb: M(1024, 30720), tempKb: M(0, 65536) } },
+  { id: 5, verdict: 'ok', group: 'EgovArticle', name: 'selectArticleDetailDefault', memo: '게시판 계열 댓글수 쿼리 3건 대표', day: '11-19', time: '16:29', same: 3, sets: 3 },
+  { id: 6, verdict: 'ok', group: 'EgovArticle', name: 'selectArticleList', memo: '게시판 목록 + 댓글 수', day: '11-19', time: '16:19', same: 3, sets: 3, cost: M(24217, 192692) },
+]
+const FILL = [
+  ['EgovUserManage', 'selectUserList', 412, 38, 21800, 1940], ['EgovLoginLog', 'selectLoginLogInf', 3260, 205, 301200, 9120], ['EgovCcmCmmnCode', 'selectCmmnCodeList', 22, 21, 640, 640],
+  ['EgovMenuManage', 'selectMainMenuHead', 96, 14, 8200, 310], ['EgovSchedule', 'selectMonthSchedule', 740, 88, 46100, 2210], ['BatchMapper', 'selectDailySalesByBranchAndChannel', 12840, 930, 1204000, 70200],
+  ['EgovNotice', 'selectNoticePopupTargets', 64, 9, 5120, null], ['EgovFile', 'selectFileListByBoard', 180, 12, 11020, 88],
+]
+const MANY = [...BASE, ...Array.from({ length: 24 }, (_, i) => {
+  const f = FILL[i % FILL.length], old = i % 7 === 5, hold = f[2] - f[3] < 2
+  return { id: 100 + i, verdict: hold ? 'hold' : 'ok', group: f[0], name: f[1], memo: '30줄 보기용 예시', day: `11-${String(18 - Math.floor(i / 3)).padStart(2, '0')}`, time: `${String(17 - (i % 3) * 3).padStart(2, '0')}:${String((i * 17) % 60).padStart(2, '0')}`, same: 3, sets: 3, index: i % 5 === 1,
+    ...(hold && { cause: { title: '개선 폭이 측정 오차 안', text: '여러 번 재도 차이가 1ms 안쪽입니다.' } }),
+    ...(old ? { cost: M(1200, 410) } : { metrics: { ms: M(f[2], f[3]), ...(f[5] !== null && { buffers: M(f[4], f[5]) }) } }) }
+})]
+// meta.json 이 아예 없는 결과서 — 이름도 판정도 모른다
+MANY[29] = { id: 999, verdict: undefined, group: '', name: '이전 결과서', memo: '', day: '11-10', time: '09:12' }
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const num = (n) => n.toLocaleString('en-US')
+const size = (kb) => (kb === 0 ? ['0', ''] : kb >= 100 ? [num(Math.round(kb / 102.4) / 10), 'MB'] : [num(kb), 'KB'])
+/** 개선율 글 — before 가 0 이면 비율이 없다. 100% 로 올림하지 않는다 */
+function rate(m) {
+  if (m.before === m.after) return ['flat', '변화 없음']
+  if (m.before === 0) return ['down', '새로 생김']
+  const p = ((m.after - m.before) / m.before) * 100, a = Math.abs(p)
+  const t = a >= 100 ? (p < 0 ? '100' : num(Math.round(a))) : String(Math.min(99.9, Math.round(a * 10) / 10))
+  return [p < 0 ? 'up' : 'down', `${p < 0 ? '−' : '+'}${t}%`]
+}
+/** 보류면 줄어든 수치도 초록으로 칭찬하지 않는다 */
+const tone = (r, m) => { const [c, t] = rate(m); return [r.verdict === 'hold' && c === 'up' ? 'flat' : c, t] }
+const sign = (m) => (m.before === m.after ? '=' : '→')
+const say = (m) => (m.before === m.after ? ' 그대로 ' : ' 에서 ')
+const change = (m, unit = '', f = num) => `<span class="ch"><s>${f(m.before)}</s><i aria-hidden="true">${sign(m)}</i><span class="sr">${say(m)}</span><b>${f(m.after)}</b>${unit && `<small>${unit}</small>`}</span>`
+const sized = (m) => { const [a, ua] = size(m.before), [b, ub] = size(m.after); return `<span class="ch"><s>${a}${ua !== ub ? ua : ''}</s><i aria-hidden="true">${sign(m)}</i><span class="sr">${say(m)}</span><b>${b}${ub}</b></span>` }
+const I = {
+  ok: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>', hold: '<svg viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12"/></svg>',
+  retry: '<svg class="i" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4.5v4h-4"/></svg>', down: '<svg class="i cv" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  trash: '<svg class="i" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.2 10.5v5.5M13.8 10.5v5.5"/></svg>',
+}
+const mark = (r) => r.verdict === 'hold' ? `<span class="v hold" aria-hidden="true">${I.hold}</span>` : r.verdict === 'ok' ? `<span class="v ${r.metrics ? 'ok' : 'dim'}" aria-hidden="true">${I.ok}</span>` : '<span class="v dim" aria-hidden="true"></span>'
+const word = (r) => (r.verdict === 'hold' ? '적용 보류' : r.verdict === 'ok' ? '개선 성공' : '판정 없음')
+const full = (r) => (r.group ? `${r.group}.${r.name}` : r.name)
+const when = (r) => `${r.day} ${r.time}`
+
+const S = {}
+for (const k of ['a', 'b']) S[k] = { filter: 'all', sort: 'recent', open: new Set(), del: 0, delErr: 0, gone: new Set(), busy: false, age: '13분 전' }
+let mode = 'base'
+const source = () => (mode === 'many' ? MANY : mode === 'empty' ? [] : BASE)
+
+function confirmBox(k, r) {
+  const s = S[k]
+  if (s.delErr === r.id) return `<div class="confirm" role="alert"><div><b>삭제하지 못했습니다</b>결과서 폴더를 지울 권한이 없습니다. 폴더 권한을 확인한 뒤 다시 삭제하세요.</div><div class="a"><button class="btn" data-do="no" data-id="${r.id}" data-fk="no">닫기</button></div></div>`
+  if (s.del === r.id) return `<div class="confirm" role="group" aria-label="${esc(full(r))} 결과서 삭제 확인"><div><b>이 결과서를 삭제할까요?</b>결과서 폴더의 파일이 모두 지워집니다. 되돌릴 수 없습니다.</div><div class="a"><button class="btn" data-do="no" data-id="${r.id}" data-fk="no">취소</button><button class="btn solid" data-do="yes" data-id="${r.id}">삭제</button></div></div>`
+  return ''
+}
+const isNew = (r) => (mode === 'new' && r.id === 1 ? '<span class="new">새로</span>' : '')
+
+/* ── 1안 ── */
+function metricLines(r) {
+  const x = r.metrics
+  const line = (label, m, f, cls = '') => {
+    if (!m) return `<div class="${cls}"><dt>${label}</dt><dd class="none">확인 못 함</dd></div>`
+    const [c, t] = tone(r, m)
+    return `<div class="${cls}"><dt>${label}</dt><dd class="o">${f(m.before)}</dd><dd class="s" aria-hidden="true">${sign(m)}</dd><dd class="n"><span class="sr">에서 </span>${f(m.after)}</dd><dd class="p ${c}">${m.before === m.after ? '' : t}</dd></div>`
+  }
+  const ms = (n) => `${num(n)}ms`, sz = (n) => size(n).join('')
+  return `<dl class="mt">${line('수행 시간', x.ms, ms, 'lead')}${line('읽은 블록', x.buffers, num, 'lead')}${line('디스크 읽기', x.disk, num, 'gap')}${line('작업 메모리 <span class="pg">PGA</span>', x.pgaKb, sz)}${line('넘친 양 <span class="pg">Temp</span>', x.tempKb, sz)}</dl>`
+}
+function rowA(r) {
+  const s = S.a, open = s.open.has(r.id), x = r.metrics
+  let right, near = ''
+  if (r.differs) near = `${r.sets}건 중 ${r.sets - r.same}건`
+  if (r.differs) right = `<div class="m span"><span class="say down">결과 다름</span><span class="sb">${r.sets}건 중 ${r.sets - r.same}건</span></div>`
+  else if (!x) right = `<div class="m span"><span class="say none">${r.verdict ? '실측 없음' : '요약 없음'}</span></div>`
+  else {
+    const bl = x.buffers && tone(r, x.buffers), [c, t] = tone(r, x.ms)
+    near = `<span class="${c}">${t}</span>${bl && bl[0] + bl[1] !== 'flat변화 없음' ? ` · 블록 <span class="${bl[0]}">${bl[1]}</span>` : ''}`
+    right = `<div class="m"><span class="sr">수행 시간 </span>${change(x.ms, 'ms')}<span class="sb">시간 <span class="${c}">${t}</span></span></div>
+    <div class="m blk">${x.buffers ? `<span class="sr">읽은 블록 </span>${change(x.buffers)}<span class="sb">블록${x.buffers.before === x.buffers.after ? '' : ` <span class="${bl[0]}">${bl[1]}</span>`}</span>` : '<span class="say none">블록 확인 못 함</span>'}</div>`
+  }
+  const todo = r.cause ? `<div class="todo"><b>보류</b>${esc(r.cause.title)}</div>` : r.index ? '<div class="todo"><b class="ix">인덱스 제안 있음</b></div>' : ''
+  const about = [
+    r.cause && `<p class="h"><b>${esc(r.cause.title)}</b>${esc(r.cause.text)}</p>`,
+    r.differs && '<p>결과가 달라서, 빨라진 수치는 개선으로 보지 않습니다.</p>',
+    r.index && '<p><b>인덱스 제안 있음</b>쓰기 부하를 확인한 뒤 적용하세요. DDL 은 결과서에 있습니다.</p>',
+    !x && r.verdict && '<p><b>실측 없음</b>시간과 블록을 기록하기 전에 만든 결과서입니다. 다시 튜닝하면 기록됩니다.</p>',
+    !r.verdict && '<p>판정과 숫자를 따로 남기기 전에 만든 결과서입니다. 내용은 결과서에서 볼 수 있습니다.</p>',
+    r.sets && `<p>${r.differs ? `결과 같음 ${r.same}/${r.sets}` : `결과 모두 같음 ${r.same}/${r.sets}`}${r.cost ? ` · 예상 비용 ${num(r.cost.before)} → ${num(r.cost.after)} (실측 아님)` : ''}</p>`,
+    `<p>${when(r)}${r.memo ? ` · ${esc(r.memo)}` : ''}</p>`,
+  ].filter(Boolean).join('')
+  return `<li class="r${open ? ' open' : ''}"><div class="row">${mark(r)}<div class="who"><button class="tg" data-do="open" data-id="${r.id}" data-fk="o${r.id}" data-nav aria-expanded="${open}" title="${esc(full(r))}"><span><span class="sr" style="display:inline-block">${word(r)} </span>${esc(r.name)}${isNew(r)}</span></button><div class="sub">${r.group ? `<span class="w">${esc(r.group)}</span>` : ''}<span class="d">${r.group ? '&nbsp;· ' : ''}${r.day}<span class="clk"> ${r.time}</span></span>${r.memo ? `<span class="memo">&nbsp;· ${esc(r.memo)}</span>` : ''}<span class="nr">${near}</span></div></div>${right}<button class="lk" data-do="report" aria-label="${esc(full(r))} 결과서 보기">결과서</button>${I.down}${todo}</div>
+  ${open ? `<div class="dt${x ? '' : ' solo'}">${x ? metricLines(r) : ''}<div class="say2">${about}</div>${confirmBox('a', r) || `<div class="ft"><button class="btn tint" data-do="report">결과서 보기</button><button class="btn quiet" data-do="del" data-id="${r.id}" data-fk="d${r.id}">삭제</button></div>`}</div>` : ''}</li>`
+}
+
+/* ── 2안 ── */
+function rowB(r, dated) {
+  const x = r.metrics
+  let cls = 'none', head = r.verdict ? '실측 없음' : '요약 없음'
+  if (r.differs) [cls, head] = ['down', '결과가 달라짐']
+  else if (x) {
+    const [c, t] = rate(x.ms)
+    cls = c === 'flat' ? 'none' : tone(r, x.ms)[0]
+    head = c === 'flat' ? '그대로' : `${t.slice(1)} ${c === 'up' ? '빨라짐' : '느려짐'}`
+  }
+  const main = x ? `<div class="ln"><span>시간 ${change(x.ms, 'ms')}</span><span>${x.buffers ? `블록 ${change(x.buffers)}` : '블록 확인 못 함'}</span></div>` : ''
+  const second = x && x.disk ? `<div class="ln s"><span>디스크 ${change(x.disk)}</span><span>PGA ${sized(x.pgaKb)}</span><span>Temp ${sized(x.tempKb)}</span></div>` : ''
+  return `<li class="r"><div class="c ${cls}">${head}</div><div class="x"><button class="lk" data-do="report" data-nav aria-label="${esc(full(r))} 결과서 보기">결과서 보기</button><button class="ib trash" data-do="del" data-id="${r.id}" data-fk="d${r.id}" aria-label="${esc(full(r))} 결과서 삭제" title="삭제">${I.trash}</button></div>
+  <div class="w"><div class="tg" title="${esc(r.memo)}">${r.group ? `<span>${esc(r.group)}.</span><wbr>` : ''}${esc(r.name)}${isNew(r)}</div>${main}${second}${r.cause ? `<p class="why"><b>${esc(r.cause.title)}.</b> ${esc(r.cause.text)}</p>` : ''}
+  <div class="ln s"><span>${dated ? when(r) : r.time}</span>${r.verdict ? `<span>${word(r)}</span><span>결과 같음 ${r.same}/${r.sets}</span>` : ''}${r.index ? '<span><b class="ix">인덱스 제안 있음</b></span>' : ''}</div></div>${confirmBox('b', r)}</li>`
+}
+
+function draw(k) {
+  const s = S[k], host = document.querySelector(`.panel.${k}`)
+  const fk = host.contains(document.activeElement) ? document.activeElement.dataset.fk : ''
+  const all = source().filter((r) => !s.gone.has(r.id))
+  const n = (v) => all.filter((r) => r.verdict === v).length
+  let list = s.filter === 'all' ? all : all.filter((r) => r.verdict === s.filter)
+  if (s.sort === 'hold') list = [...list.filter((r) => r.verdict === 'hold'), ...list.filter((r) => r.verdict !== 'hold')]
+  const loading = mode === 'loading', broken = mode === 'error'
+  const tab = (v, label, count, icon) => `<button data-do="filter" data-v="${v}" data-fk="f${v}" aria-pressed="${s.filter === v}">${icon ?? ''}${label} ${count}</button>`
+  const fresh = mode === 'stale' ? '<span class="down">다시 읽지 못함 · 13분 전 목록</span>' : loading || broken ? '' : `<span>${s.busy ? '읽는 중…' : s.age}</span>`
+  const bar = loading || broken || !all.length ? '<div class="bar"></div>' : `<div class="bar"><div class="tabs" role="group" aria-label="보기">${tab('all', '전체', all.length)}${tab('ok', '성공', n('ok'), mark({ verdict: 'ok', metrics: 1 }))}${tab('hold', '보류', n('hold'), mark({ verdict: 'hold' }))}</div><select class="sort" data-fk="sort" aria-label="정렬"><option value="recent"${s.sort === 'recent' ? ' selected' : ''}>최근 순</option><option value="hold"${s.sort === 'hold' ? ' selected' : ''}>보류 먼저</option></select></div>`
+  let body
+  if (loading) body = '<div class="wait" role="status"><span class="spin" aria-hidden="true"></span>튜닝 이력을 읽는 중…</div>'
+  else if (broken) body = '<div class="blank err" role="alert"><b>튜닝 이력을 읽지 못했습니다</b><p>sql-tuning-reports 폴더를 열 수 없습니다. 폴더 권한을 확인한 뒤 다시 읽으세요.</p><button class="btn" data-do="refresh">다시 읽기</button></div>'
+  else if (!all.length) body = '<div class="blank"><b>아직 튜닝한 SQL 이 없습니다</b><p>대화에서 느린 쿼리를 알려 주면, 원본과 고친 SQL 을 실제로 돌려 비교하고 결과를 여기에 쌓습니다.</p><q>EgovArticle.selectArticleList 가 느린데 튜닝해 줘</q></div>'
+  else if (!list.length) body = `<div class="blank"><b>${s.filter === 'hold' ? '보류된 튜닝이 없습니다' : '개선에 성공한 튜닝이 없습니다'}</b><p>[전체] 를 누르면 다른 결과를 볼 수 있습니다.</p></div>`
+  else if (k === 'a') body = `<ul aria-label="튜닝 이력">${list.map(rowA).join('')}</ul>`
+  else {
+    const groups = new Map()
+    for (const r of list) { const g = s.sort === 'hold' ? (r.verdict === 'hold' ? '보류' : '그 밖의 튜닝') : r.day; groups.set(g, [...(groups.get(g) ?? []), r]) }
+    body = [...groups].map(([g, rows]) => `<section><h4 class="day">${g}</h4><ul>${rows.map((r) => rowB(r, s.sort === 'hold')).join('')}</ul></section>`).join('') + '<div style="height:8px"></div>'
+  }
+  if (mode === 'many' && s.filter === 'all') body += '<p class="more">최근 30건만 보입니다. 폴더에는 47건이 있습니다.</p>'
+  host.innerHTML = `<div class="card"><div class="hd"><h3>튜닝 이력</h3><div class="fresh">${fresh}<button class="ib${s.busy ? ' turn' : ''}" data-do="refresh" data-fk="refresh" aria-label="튜닝 이력 새로 고침" title="새로 고침"${s.busy || loading ? ' disabled' : ''}>${I.retry}</button></div></div>${bar}${body}</div>`
+  if (fk) host.querySelector(`[data-fk="${fk}"]`)?.focus({ preventScroll: true })
+}
+const drawAll = () => (draw('a'), draw('b'))
+let tt
+const toast = (t) => { const e = document.getElementById('toast'); e.textContent = t; e.hidden = false; clearTimeout(tt); tt = setTimeout(() => (e.hidden = true), 3500) }
+
+for (const k of ['a', 'b']) {
+  const host = document.querySelector(`.panel.${k}`), s = S[k]
+  const focus = (fk) => host.querySelector(`[data-fk="${fk}"]`)?.focus({ preventScroll: true })
+  const cancel = () => { const id = s.del || s.delErr; s.del = s.delErr = 0; draw(k); focus(`d${id}`) }
+  host.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-do]'); if (!b) return
+    const id = Number(b.dataset.id), d = b.dataset.do
+    if (d === 'open') { s.open.has(id) ? s.open.delete(id) : s.open.add(id); s.del = s.delErr = 0; draw(k) }
+    if (d === 'filter') { s.filter = b.dataset.v; draw(k) }
+    if (d === 'report') toast('시안이라 열리지 않습니다. 실제로는 결과서 화면으로 갑니다.')
+    if (d === 'del') { s.del = id; s.delErr = 0; draw(k); focus('no') }
+    if (d === 'no') cancel()
+    if (d === 'yes') { if (mode === 'delfail') { s.del = 0; s.delErr = id; draw(k); focus('no') } else { s.del = 0; s.gone.add(id); draw(k); focus('refresh'); toast('결과서를 삭제했습니다') } }
+    if (d === 'refresh') { if (mode === 'error' || mode === 'stale') { mode = 'base'; document.getElementById('c-s').value = 'base'; drawAll() } s.busy = true; draw(k); setTimeout(() => { s.busy = false; s.age = '방금'; draw(k) }, 700) }
+  })
+  host.addEventListener('change', (e) => { if (e.target.matches('.sort')) { s.sort = e.target.value; draw(k) } })
+  host.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && (s.del || s.delErr)) return cancel()
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !e.target.matches('[data-nav]')) return
+    const all = [...host.querySelectorAll('[data-nav]')], to = all[all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]
+    if (to) { e.preventDefault(); to.focus() }
+  })
+}
+const on = (id, f) => document.getElementById(id).addEventListener('change', (e) => f(e.target.value))
+on('c-plan', (v) => { pa.hidden = v === 'b'; pb.hidden = v === 'a' })
+on('c-w', (v) => document.querySelectorAll('.panel').forEach((p) => (p.style.width = v ? `${v}px` : '')))
+on('c-t', (v) => (v ? (document.documentElement.dataset.theme = v) : delete document.documentElement.dataset.theme))
+on('c-s', (v) => { mode = v; for (const k of ['a', 'b']) Object.assign(S[k], { del: 0, delErr: 0, filter: 'all' }, { open: new Set(), gone: new Set() }); drawAll() })
+drawAll()
+</script>
+</body>
+</html>
