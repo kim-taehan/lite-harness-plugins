@@ -396,7 +396,7 @@ export function createTools(source: (() => Promise<Adapter>) | Connections, opti
     },
     {
       name: 'top_queries',
-      description: "List the queries recorded by the database (V$SQLAREA). by: 'elapsed' = slowest per run, 'total' = most total time (executions × mean — the overall load), 'cpu' = most total CPU, 'executions' = most frequent.",
+      description: "List the queries recorded by the database (GV$SQLAREA — every RAC instance, the same SQL summed). by: 'elapsed' = slowest per run, 'total' = most total time (executions × mean — the overall load), 'cpu' = most total CPU, 'executions' = most frequent.",
       inputSchema: withConnection({ type: 'object', properties: { by: { type: 'string', enum: ['elapsed', 'total', 'cpu', 'executions'], default: 'elapsed' }, limit: { type: 'number', default: 10 } } }),
       run: onConnection(async (args, name) => {
         const by = (args['by'] ?? 'elapsed') as TopBy

@@ -110,7 +110,7 @@ export interface CapturedSql {
   sql: string
   executions: number
   meanMs: number
-  /** Oracle 만 — V$SQL_BIND_CAPTURE 의 표본 값(없으면 value 없음) */
+  /** Oracle 만 — GV$SQL_BIND_CAPTURE 의 표본 값(없으면 value 없음) */
   binds?: { name: string; position: number; type: string; value?: string; captured?: string }[]
 }
 

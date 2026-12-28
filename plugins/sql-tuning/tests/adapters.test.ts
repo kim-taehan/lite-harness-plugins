@@ -10,6 +10,8 @@ describe('Oracle', () => {
   it('oracle://user:pass@host:port/service → 접속 설정', () => {
     expect(oracleConfig('oracle://tuner:p%40ss@db.local:1522/FREEPDB1')).toEqual({ user: 'tuner', password: 'p@ss', connectString: 'db.local:1522/FREEPDB1' })
     expect(oracleConfig('oracle://tuner:x@db/FREEPDB1').connectString).toBe('db:1521/FREEPDB1')
+    // RAC 노드 여럿 — 쉼표 목록이 그대로 Easy Connect 의 호스트 목록, 죽은 노드는 3초만 기다리고 다음으로
+    expect(oracleConfig('oracle://tuner:x@10.0.0.1,10.0.0.2:1531/SVC').connectString).toBe('10.0.0.1,10.0.0.2:1531/SVC?transport_connect_timeout=3')
     expect(() => oracleConfig('oracle://db:1521/')).toThrow('oracle://user:password@host:1521/service')
   })
 
@@ -125,16 +127,17 @@ describe('결과 체크섬', () => {
 })
 
 describe('Oracle top_queries', () => {
-  it('total 은 전체 시간(elapsed_time) 순, elapsed 는 1회 평균 순', async () => {
+  it('total 은 전체 시간 순, elapsed 는 1회 평균 순 — RAC 모든 노드(gv$)를 sql_id 로 합쳐서', async () => {
     const sent: string[] = []
     const connection: OracleConnection = { callTimeout: 0, execute: async (sql) => (sent.push(sql.replace(/\s+/g, ' ')), { rows: [] }), rollback: async () => undefined, close: async () => undefined }
     const adapter = new OracleAdapter(async () => ({ getConnection: async () => connection }), 'oracle://tuner:x@db:1521/FREEPDB1', { timeoutMs: 1000 })
     await adapter.topQueries('total', 5)
     await adapter.topQueries('elapsed', 5)
-    const orders = sent.filter((sql) => sql.includes('v$sqlarea')).map((sql) => /ORDER BY (.+?) DESC/.exec(sql)?.[1])
-    expect(orders).toEqual(['elapsed_time', 'elapsed_time / GREATEST(executions, 1)'])
+    const orders = sent.filter((sql) => sql.includes('gv$sqlarea')).map((sql) => /ORDER BY (.+?) DESC/.exec(sql)?.[1])
+    expect(orders).toEqual(['SUM(elapsed_time)', 'SUM(elapsed_time) / GREATEST(SUM(executions), 1)'])
+    expect(sent.filter((sql) => sql.includes('gv$sqlarea')).every((sql) => sql.includes('GROUP BY sql_id'))).toBe(true)
     // 11g 에도 도는 ROWNUM — FETCH FIRST(12c+) 는 쓰지 않는다
-    expect(sent.filter((sql) => sql.includes('v$sqlarea')).every((sql) => sql.startsWith('SELECT * FROM (') && sql.endsWith('WHERE ROWNUM <= :n'))).toBe(true)
+    expect(sent.filter((sql) => sql.includes('gv$sqlarea')).every((sql) => sql.startsWith('SELECT * FROM (') && sql.endsWith('WHERE ROWNUM <= :n'))).toBe(true)
     expect(sent.some((sql) => sql.includes('FETCH FIRST'))).toBe(false)
   })
 })
