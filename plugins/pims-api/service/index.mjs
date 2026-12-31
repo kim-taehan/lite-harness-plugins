@@ -1,6 +1,6 @@
 // pims API 시험 서비스 — 패널이 준 경로로 pims 를 GET 해서 상태 코드와 본문을 돌려준다.
-// 토큰은 만지지 않는다: host.fetch 에 auth: 'sso' 를 주면 앱이 게이트웨이 SSO 의 IdP(Keycloak) 토큰을 Bearer 로 붙인다(desktop #2819).
-// 토큰 보관 · 만료 · 401 뒤 재발급 · 다시 로그인 안내는 앱이 한다.
+// 토큰: host.call('sso.token') 으로 게이트웨이 SSO 의 IdP(Keycloak) 사용자 토큰을 받아 Authorization: Bearer 로 직접 붙인다(desktop #2941 — 옛 auth: 'sso' 는 없어졌다).
+// pims 가 401 이면 { fresh: true } 로 한 번 새로 받아 다시 보낸다. 토큰 보관 · 만료 · 다시 로그인 알림은 앱이 한다. 토큰은 패널로 넘기지 않는다.
 const PIMS_ORIGIN = 'https://npims-dev.skax.co.kr'
 
 /** 앱이 주는 오류 코드 → 패널에 보일 문구. 없는 코드는 코드 그대로 보인다 */
@@ -9,7 +9,7 @@ const MESSAGES = {
   'sso-reauth-required': '로그인이 만료됐습니다. [재인증] 을 누르고 브라우저에서 로그인한 뒤 다시 호출하세요.',
   'sso-unavailable': '게이트웨이가 로그인 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.',
   'not-allowed': '재인증은 버튼을 누른 직후에만 시작할 수 있습니다. [재인증] 을 다시 누르세요.',
-  'method-unknown': '이 앱은 아직 재인증 · 로그인 상태 확인을 지원하지 않습니다(desktop #2830 이 들어간 앱이 필요합니다).',
+  'method-unknown': '이 앱은 아직 SSO 토큰 · 재인증을 지원하지 않습니다. 앱을 최신 버전으로 업데이트하세요.',
 }
 
 export default (host) =>
@@ -38,7 +38,7 @@ export default (host) =>
       // host.fetch 는 GET · POST 만 된다. POST 본문은 JSON 글 — 틀린 JSON 은 보내지 않는다
       const method = params?.method ?? 'GET'
       if (method !== 'GET' && method !== 'POST') return { ok: false, message: '메서드는 GET 또는 POST 만 됩니다.' }
-      const init = { auth: 'sso', method, headers: { 'accept-language': 'ko' } }
+      const init = { method, headers: { 'accept-language': 'ko' } }
       if (method === 'POST') {
         const body = params?.body ?? ''
         if (typeof body !== 'string') return { ok: false, message: '본문은 JSON 글이어야 합니다.' }
@@ -50,7 +50,12 @@ export default (host) =>
       }
       try {
         const started = Date.now()
-        const response = await host.fetch(PIMS_ORIGIN + path, init)
+        const send = async (fresh) => {
+          const { token } = await host.call('sso.token', { fresh })
+          return host.fetch(PIMS_ORIGIN + path, { ...init, headers: { ...init.headers, authorization: `Bearer ${token}` } })
+        }
+        const first = await send(false)
+        const response = first.status === 401 ? await send(true) : first
         const text = await response.text()
         const ms = Date.now() - started
         let body = text

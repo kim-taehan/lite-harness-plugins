@@ -194,8 +194,10 @@ function isAppOnlyServiceEvent(event) {
  *  chat.composerState → ComposerState(composerState.ts — 그 프로젝트 입력창의 보낼 수 있는 상태, 글 내용 없이) 는 chat 권한, 화면이 답한다(#2822). 서비스 전용 — 패널은 부르지 못한다.
  *  llm.ask { prompt } → { text } 는 앱의 기본 모델에 한 번 묻는다(llm 권한 필요, 위 LLM_ASK_* 제한 — 횟수·동시 수 넘으면 llm-limit).
  *  project.exportFile { path, name? } → { saved, name? } 는 프로젝트 안 파일 하나를 사용자가 저장 창에서 고른 곳에 복사한다(project 권한, 고른 경로는 돌려주지 않는다). 서비스 전용 — 패널은 부르지 못한다.
+ *  sso.token { fresh? } → { token, expiresIn } 은 SSO 로그인 계정의 IdP 토큰(identity 권한, #2941 — 사용자 결정 2026-12-31). 서비스 전용 — 패널은 부르지 못한다. 받아 둔 것을 다시 주고, fresh: true 면 새로 받는다(업무 서버가 401 일 때).
+ *  실패는 sso-not-logged-in · sso-reauth-required(앱이 다시 연결 알림을 띄운다) · sso-unavailable.
  *  sso.reauth → true 는 앱 알림의 [다시 연결]과 같이 브라우저로 SSO 다시 연결 화면을 연다(identity 권한 — 사용자가 그 플러그인을 누른 직후에만(입력창 버튼 action 중 · 패널에서 누른 service.call 뒤 30초), 아니면 not-allowed · 계정이 없으면 sso-not-logged-in),
- *  sso.status → { loggedIn, reauthNeeded } 로 끝났는지 다시 묻는다(#2830). 토큰·로그인 키는 싣지 않는다.
+ *  sso.status → { loggedIn, reauthNeeded } 로 끝났는지 다시 묻는다(#2830). 로그인 키는 어느 결과에도 싣지 않는다.
  *  db.get · set · delete · list · query · batch · usage 는 플러그인 하나의 문서 저장소(host.db, 권한 없이 — storage 와 같은 급, 아래 SERVICE_DB_LIMITS 한도). 서비스 전용이라 패널은 부르지 못한다(PANEL_CALL_METHODS 에 없다).
  *  빠진 것: secrets.get(서비스는 비밀을 읽지 않는다 — 비밀은 ${secret:}→mcp.env 로만 자식 프로세스에 전달된다, 쓰기·지우기 secrets.set · secrets.delete 는 된다), 그리고 서비스에 뜻이 없는 panel.args(파일 메뉴로 그 탭에 넘어온 값을 패널이 읽는 것) · panel.navigate(패널이 화면을 옮기는 것, #1778) · events.subscribe(서비스는 ctx.on) · service.call · service.list(자기 자신).
  *  화면이 해야 끝나는 것(SERVICE_UI_METHODS — panel.fullscreen · panel.open · settings.open 포함)도 허용한다 — 메인이 그 프로젝트 폴더의 창에 화면 동작을 보내고 답을 받는다. 보이는 그 플러그인 탭이 없으면 no-window. project.pickPath 는 부모 없는 고르기 창을 띄운다.
@@ -209,6 +211,7 @@ const SERVICE_CALL_METHODS = [
     'network.fetch',
     'network.connection',
     'network.setConnection',
+    'sso.token',
     'sso.reauth',
     'sso.status',
     'project.info',
@@ -253,6 +256,16 @@ const SERVICE_CALL_METHODS = [
 const SERVICE_UI_METHODS = ['chat.compose', 'chat.open', 'project.openFile', 'chat.current', 'chat.composerState', 'project.openTabs', 'panel.fullscreen', 'panel.open', 'settings.open'];
 function isServiceCallMethod(value) {
     return typeof value === 'string' && SERVICE_CALL_METHODS.some((method) => method === value);
+}
+/** sso.token 의 인자 { fresh?: boolean } (#2941) — 진짜 호출 표와 가짜 host 가 같이 쓴다. 모양이 틀리면 undefined(params-invalid) */
+function ssoTokenFresh(params) {
+    if (params === undefined || params === null)
+        return false;
+    // guards.ts 의 isRecord 와 같은 판정 — 이 파일은 SDK 가짜 host 묶음에 들어가 다른 shared 파일을 import 하지 못한다
+    if (typeof params !== 'object' || Array.isArray(params))
+        return undefined;
+    const fresh = 'fresh' in params && params.fresh !== undefined ? params.fresh : false;
+    return typeof fresh === 'boolean' ? fresh : undefined;
 }
 /** sso.reauth (#2830) — 패널에서 사용자가 누른 service.call 뒤 이만큼 다시 연결을 허용한다. 근거: 누른 뒤 서비스가 상태를 묻고 브라우저를 여는 데 넉넉한 시간(입력창 마이크 마무리 몫과 같은 30초) */
 const SSO_REAUTH_PRESS_MS = 30_000;
@@ -1192,8 +1205,11 @@ export function createFakeHost(options = {}) {
             const denied = await serviceCallGate(scope, method, callOptions.directory, enabledIn);
             if (denied)
                 throw new ServiceCallError(denied);
-            if (options.ssoError && method === 'network.fetch' && typeof params === 'object' && params !== null && 'auth' in params && params.auth === 'sso')
-                throw new ServiceCallError(options.ssoError);
+            // 없앤 auth 'sso' (#2941) — 진짜 호출 표처럼 params-invalid. 토큰은 calls['sso.token'] 으로 흉내 낸다
+            if (method === 'network.fetch' && typeof params === 'object' && params !== null && 'auth' in params && params.auth !== undefined)
+                throw new ServiceCallError('params-invalid');
+            if (method === 'sso.token' && ssoTokenFresh(params) === undefined)
+                throw new ServiceCallError('params-invalid');
             // chat.compose — 진짜 호출 표와 같은 차례: 모양(params-invalid) 먼저, 그다음 지금 대화 허용(not-allowed)
             if (method === 'chat.compose') {
                 const compose = parseComposeParams(params);
