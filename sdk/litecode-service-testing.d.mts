@@ -19,8 +19,6 @@ export interface FakeHostOptions {
   id?: string
   /** host.microphone.start 가 이 코드로 실패한다 — 안 주면 열린다 */
   microphoneError?: 'microphone-denied' | 'microphone-missing' | 'microphone-busy' | 'microphone-failed' | 'permission-missing' | 'no-window'
-  /** host.fetch(url, { auth: 'sso' }) 가 이 코드로 실패한다 — 안 주면 calls['network.fetch'] 가 받는다(가짜 host 는 토큰을 붙이지 않는다) */
-  ssoError?: 'sso-not-logged-in' | 'sso-reauth-required' | 'sso-unavailable'
   /** host.dir 이 돌려줄 플러그인 설치 폴더 경로 — 기본 '/fake/plugin' (시험용 폴더로) */
   dir?: string
 }

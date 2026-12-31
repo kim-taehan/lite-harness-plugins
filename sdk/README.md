@@ -404,18 +404,26 @@ const items = JSON.parse(await response.text())
 
 `host.call('network.fetch')` 를 `Response` 로 감싼 것이라 규칙이 같다: `permissions` 에 `network` 가 있어야 하고(있으면 어느 주소로든 — 어디로 보낼지는 플러그인 책임), GET · POST(글 본문), 헤더는 `content-type` 만 온다. 프로젝트별(`scope: "project"`) 서비스는 `host.call` 처럼 `{ directory }` 가 필요하다(`host.fetch(url, { directory })`).
 
-### 로그인 계정으로 부르기 — `auth: 'sso'` (권한 `identity`)
+### 로그인 토큰 받기 — `sso.token` (권한 `identity`)
 
 ```ts
-const response = await host.fetch('https://pims.example.com/api/me', { auth: 'sso' })
+async function callAsMe(url, directory) {
+  const send = async (fresh) => {
+    const { token } = await host.call('sso.token', { fresh }, { directory })
+    return host.fetch(url, { headers: { authorization: `Bearer ${token}` }, directory })
+  }
+  const response = await send(false)
+  return response.status === 401 ? send(true) : response // 업무 서버가 거절하면 한 번 새로 받아 다시
+}
 ```
 
-업무 서버를 **SSO 로그인한 사용자 계정으로** 부를 때 쓴다. 앱이 게이트웨이에서 그 계정의 토큰을 받아 `Authorization: Bearer …` 를 붙여 보낸다 — **토큰 값은 플러그인에 오지 않는다.**
+업무 서버를 **SSO 로그인한 사용자 계정으로** 부를 때 쓴다. 앱이 게이트웨이에서 그 계정의 IdP 토큰을 받아 `{ token, expiresIn }`(남은 초) 으로 준다. 헤더 이름·형식, 본문에 싣기, 토큰 안의 사용자 정보 읽기는 플러그인이 정한다(#2941 — 앱이 대신 붙여 보내던 `auth: 'sso'` 는 없앴다. 주면 `params-invalid`).
 
-- manifest `permissions` 에 `network` 와 `identity` 가 둘 다 있어야 한다. 설치 확인 창에 "로그인 계정 사용" 으로 보이고, `identity` 가 없으면 `permission-missing`. 주소 규칙(network 권한이 있으면 어느 주소로든)은 위와 같다.
-- 플러그인이 준 `authorization` 헤더는 버린다. 서버가 401 을 주면 앱이 토큰을 한 번 새로 받아 다시 보낸다.
+- manifest `permissions` 에 `identity` 가 있어야 한다(보내려면 `network` 도). 설치 확인 창에 "로그인 토큰 사용" 으로 보이고, 없으면 `permission-missing`. **서비스 전용** — 패널(iframe)은 직접 부를 수 없다. 서비스가 `service.call` 답이나 `host.panel.emit` 으로 토큰을 패널에 넘기는 것은 앱이 막지 않으니 넘기지 않는다(플러그인 책임).
+- 앱이 받아 둔 토큰을 기한 동안 다시 준다. `{ fresh: true }` 면 버리고 새로 받는다 — 업무 서버가 401 일 때만 쓴다.
+- 토큰은 그 사용자 본인의 사내 로그인이다. 저장소(`storage` · `host.db`) · 로그 · 패널 소식에 싣지 말고, 그 토큰을 받기로 한 서버에만 보낸다.
 - 토큰을 못 받으면 `ServiceCallError` 를 던진다: `sso-not-logged-in`(SSO 로그인 계정이 없다) · `sso-reauth-required`(다시 연결이 필요하다 — 앱이 "SSO 다시 연결이 필요합니다 [다시 연결]" 알림을 띄우고, 사용자가 다시 연결하면 알림이 사라진다) · `sso-unavailable`(게이트웨이에 못 닿았다 — 잠시 뒤 다시).
-- 가짜 host 는 토큰을 붙이지 않고 `calls['network.fetch']` 가 `auth: 'sso'` 가 든 그대로 받는다. 실패 길은 `createFakeHost({ ssoError: 'sso-reauth-required' })`.
+- 가짜 host: `calls: { 'sso.token': ({ fresh }) => ({ token: 'test-token', expiresIn: 3600 }) }` 로 흉내 낸다. 실패 길은 그 함수에서 `throw new ServiceCallError('sso-reauth-required')`.
 
 ### SSO 다시 연결 — `sso.reauth` · `sso.status` (권한 `identity`)
 
@@ -431,7 +439,7 @@ const { loggedIn, reauthNeeded } = await host.call('sso.status', {}, { directory
 - **사용자가 그 플러그인을 막 누른 때만 된다** — 브라우저가 함부로 뜨지 않게. ① 그 플러그인의 입력창 버튼(`host.composer`) `action` 이 도는 동안(누른 뒤 30초까지 — `chat.compose` 의 지금 대화 쓰기와 같은 판정), ② 그 플러그인 패널에서 사용자가 눌러 보낸 `service.call` 뒤 30초. 그 밖(패널이 열리자마자 · 타이머로 부른 `service.call` · 숨은 탭 · 소식 처리 · 마이크)은 `not-allowed`. 패널 쪽은 앱이 "그 탭이 보이고, 포커스가 그 패널에 있고, 브라우저의 사용자 동작 표시가 켜져 있다"로 막 눌렀음을 본다 — 패널 버튼의 클릭 처리에서 곧바로 `service.call` 을 부른다.
 - **누름 한 번에 브라우저 한 번.** 브라우저를 열면 그 누름은 쓴 것이 되어, 같은 누름으로 또 부르면 `not-allowed`. 다시 연결이 이미 도는 중(토큰을 기다리는 중)이면 브라우저를 새로 열지 않고 `true` 를 준다.
 - `sso.status` 는 `{ loggedIn, reauthNeeded }` — 로그인 계정이 있나, 다시 연결이 아직 필요한가. 다시 연결이 끝나면(토큰을 받으면) `reauthNeeded` 가 `false` 가 된다. 아무 때나 부를 수 있다.
-- 둘 다 `identity` 권한이 있어야 한다(없으면 `permission-missing`). 토큰·로그인 키는 결과에 없다. 패널(iframe)은 직접 부를 수 없다(서비스 전용).
+- 둘 다 `identity` 권한이 있어야 한다(없으면 `permission-missing`). 결과에 토큰·로그인 키는 없다. 패널(iframe)은 직접 부를 수 없다(서비스 전용).
 - 가짜 host: `calls: { 'sso.reauth': () => true, 'sso.status': () => ({ loggedIn: true, reauthNeeded: false }) }` 로 흉내 낸다. `sso.reauth` 는 진짜처럼 `fake.pressComposerButton` 이 도는 동안(누른 뒤 30초까지)과 `fake.pressPanel(이름, 인자, { directory })`(사용자가 패널에서 누른 것처럼 부른다) 뒤 30초 동안 한 번만(`calls` 로 가면 누름을 지운다) `calls` 로 가고, 아니면 `not-allowed`. `fake.call` 은 누르지 않은 패널 호출이다.
 
 **설치 검사가 번들을 훑는다.** 번들 글자에 `fetch(` · `new WebSocket` · `node:http` · `https` · `http2` · `net` · `tls` · `dns` · `dgram` · `undici` 를 쓴 흔적이 있으면 설치가 거절된다(`service-network-direct`). 올릴 때도 같은 점검을 한다. 글자 점검이라 완전하지 않고(일부러 가린 코드는 못 잡는다), 반대로 `fetch(` 라는 이름의 메서드도 걸릴 수 있다 — 그때는 이름을 바꾼다.
@@ -548,7 +556,7 @@ await fake.dispose() // 해제 함수·ctx.effect 정리·소식 구독 해제
 - `host.db`: 가짜 host 가 메모리로 같은 `host.db` 를 흉내 낸다 — 인자 검사 · 조건 계산 · 한도 · 오류 코드는 진짜 앱과 같은 코드를 쓰고 같은 사례를 양쪽에 돌려 확인한다(프로젝트별 서비스는 `directory` 글자 그대로 이름 공간, 파일은 쓰지 않는다). 한도를 줄여 `db-full` 같은 길을 시험하려면 `createFakeHost({ dbLimits: { totalBytes: 1000 } })`. `calls: { 'db.get': … }` 로 직접 흉내 내면 그것이 먼저다.
 - `host.composer`: 가짜 host 는 모양 검사 · id 겹침과 올림 · 바꿈 · 걷기만 같고 아이콘 파일은 읽지 않는다. 올린 버튼은 `fake.composerButtons()`, 누르기는 `fake.pressComposerButton(id, { directory })`(그 프로젝트에서 켜진 때만) — 누른 action 이 도는 동안은 `chat.compose` 의 `target: 'current'` 가 `not-allowed` 없이 `calls` 로 간다.
 - `host.microphone`: 가짜 host 는 녹음하지 않는다. `start` 뒤 `fake.pushMicrophone(new Float32Array(1600))` 로 조각을 밀어 넣고, `fake.microphoneOpen()` 으로 열렸나 본다. 앱이 닫은 것처럼 하려면 `fake.closeMicrophone('user', tail)` — `onClose` 가 그 까닭과 tail(안 주면 길이 0)로 불린다. 가짜 host 의 `stop()` 은 빈 tail 로 `'stopped'` 를 곧바로 알린다. 실패 길은 `createFakeHost({ microphoneError: 'microphone-denied' })`. 권한(`permissions`)은 흉내 내지 않는다.
-- `host.fetch(url, { auth: 'sso' })`: 가짜 host 는 토큰을 붙이지 않는다. 실패 길은 `createFakeHost({ ssoError: 'sso-reauth-required' })`, 아니면 `calls['network.fetch']` 가 받는다.
+- `sso.token`: 가짜 host 는 게이트웨이에 묻지 않는다 — `calls['sso.token']` 이 준 값을 그대로 돌려준다. `host.fetch` 에 `auth` 를 주면 진짜처럼 `params-invalid`.
 - `host.process`: 가짜 host 는 스크립트를 실행하지 않는다. `fake.processes()` 로 띄운 것(`script` · `args` · `posted` · `running`)을 보고, `send(message)` 로 프로세스가 보낸 메시지를, `exit(code)` 로 죽음을 흉내 낸다. 한도(2개)와 내리면 꺼짐은 진짜와 같고, 파일 · 권한 · 바깥 요청 점검은 흉내 내지 않는다.
 - `host.panel.emit` 은 패널에 가지 않고 `fake.pushes()` 에 쌓인다(이름 검사 · JSON 복사 · 64KB · 초당 20번은 진짜와 같다).
 - `static inject` 가 manifest 밖 키를 쓰는지 따지는 일.
@@ -581,7 +589,7 @@ await fake.dispose() // 해제 함수·ctx.effect 정리·소식 구독 해제
 ## 안 되는 것
 
 - **허용 밖 서비스**: `inject`·`ctx.get` 은 `projects` · `usage` 만이다. 설정·모델·엔진·계정·기능 묶음 서비스·다른 플러그인의 서비스는 설치 때 거절되고, 코드에서 닿으려 해도 `ctx` 에 없다.
-- **`ctx` 의 나머지**: `root` · `emit` · `scope` · `fiber` 는 없다. 쓸 수 있는 것은 `on` · `get` · `effect` · `logger` 와 시간 도우미(`setTimeout` · `setInterval` · `sleep`)다.
+- **`ctx` 의 나머지**: `root` · `emit` · `scope` · `fiber` 는 없다. 쓸 수 있는 것은 `on` · `get` · `effect` · `logger` 뿐이다 — 시간 도우미(`ctx.setTimeout` · `ctx.sleep`)는 없으니 전역 `setTimeout` · `setInterval` 을 쓰고 `ctx.effect` 의 정리 함수에서 지운다.
 - **직접 네트워크 요청**: 서비스는 앱과 같은 프로세스에서 같은 권한으로 돈다. 번들이 `fetch` 를 직접 부르는 것은 **호스트가 런타임에 막지 못한다.** 그래서 바깥 요청은 `host.fetch` 로만 하게 하고, 설치 검사가 번들의 글자로 직접 요청 흔적을 거절한다(완전하지 않다). 최종 강제는 해시 고정 · 기본 꺼짐 · 동의 · 서명 · 코드 리뷰가 맡는다.
 - 허용 목록은 보안 경계가 아니라 **실수를 막는 가드레일**이다. 보안은 출처 확인·기본 꺼짐·동의·해시로 지킨다.
 - **서명(#1652)**: 카탈로그 설치는 앱에 동봉한 공개키로 `id + version + sha256` 의 ed25519 서명을 확인한다(키가 있으면 서명 없는 항목 거절). 지금은 동봉 키가 비어 있어 서명 없이도 설치되고 확인창에 "서명 없음" 경고가 뜬다. 업데이트가 다른 키로 서명되면 다시 동의해야 켜진다. 내 PC 의 zip · 개발 모드는 서명 없이 경고·동의로 설치한다. 자세히는 `docs/plugin-signing.md`.

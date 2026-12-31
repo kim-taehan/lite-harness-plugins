@@ -24,7 +24,7 @@ export interface ServiceEventMap {
 }
 
 /** host.call 로 부를 수 있는 앱 호출 표의 메서드 — 패널이 쓰는 이름과 같고, 권한은 manifest permissions 로 패널과 같게 검사한다 */
-export type ServiceCallMethod = 'storage.get' | 'storage.set' | 'storage.delete' | 'secrets.set' | 'secrets.delete' | 'network.fetch' | 'network.connection' | 'network.setConnection' | 'sso.reauth' | 'sso.status' | 'project.info' | 'project.readFile' | 'project.openFile' | 'project.openTabs' | 'project.pickPath' | 'project.changedFiles' | 'project.listDir' | 'project.findFiles' | 'project.countFiles' | 'project.fileInfo' | 'project.writeFile' | 'project.removeFile' | 'project.exportFile' | 'settings.summary' | 'settings.check' | 'chat.compose' | 'chat.open' | 'chat.current' | 'chat.composerState' | 'chat.exists' | 'chat.titles' | 'mcp.call' | 'mcp.status' | 'usage.summary' | 'panel.notify' | 'panel.fullscreen' | 'panel.open' | 'settings.open' | 'llm.ask' | 'db.get' | 'db.set' | 'db.delete' | 'db.list' | 'db.query' | 'db.batch' | 'db.usage'
+export type ServiceCallMethod = 'storage.get' | 'storage.set' | 'storage.delete' | 'secrets.set' | 'secrets.delete' | 'network.fetch' | 'network.connection' | 'network.setConnection' | 'sso.token' | 'sso.reauth' | 'sso.status' | 'project.info' | 'project.readFile' | 'project.openFile' | 'project.openTabs' | 'project.pickPath' | 'project.changedFiles' | 'project.listDir' | 'project.findFiles' | 'project.countFiles' | 'project.fileInfo' | 'project.writeFile' | 'project.removeFile' | 'project.exportFile' | 'settings.summary' | 'settings.check' | 'chat.compose' | 'chat.open' | 'chat.current' | 'chat.composerState' | 'chat.exists' | 'chat.titles' | 'mcp.call' | 'mcp.status' | 'usage.summary' | 'panel.notify' | 'panel.fullscreen' | 'panel.open' | 'settings.open' | 'llm.ask' | 'db.get' | 'db.set' | 'db.delete' | 'db.list' | 'db.query' | 'db.batch' | 'db.usage'
 
 /** host.call 이 던지는 오류 — code 는 패널 통로와 같은 오류 코드(permission-missing · not-on · no-project · method-unknown · no-window · address-reserved …) */
 export interface ServiceCallError extends Error {
@@ -115,6 +115,8 @@ export interface ServiceHost {
    *  chat.compose 는 새 대화를 연다. { target: 'current', insert: 'cursor' } 면 지금 보는 대화 입력창의 커서 자리에 끼워 넣고, { target: 'current', send: true } 면 그 글만 지금 대화로 보낸다(입력창의 글 · 첨부는 그대로, 답이 오는 중이면 그 턴에 끼워 넣는다).
    *  target 'current' 는 사용자가 이 플러그인의 입력창 버튼을 눌러 그 action 이 도는 동안(누른 뒤 30초까지) · 이 플러그인이 마이크를 연 동안과 닫힌 뒤 30초만 된다(판정은 플러그인 단위, 아니면 not-allowed). 못 하면 no-conversation · read-only · not-ready(send 인데 모델이 없거나 승인 · 질문 카드 — 글은 입력창에 남는다).
    *  panel.open 은 자기 탭을 오른쪽 패널에 열거나 앞으로 가져온다(권한 없이) — 사용자가 설정 > 플러그인에서 끄면 panel-open-off, 10초 안에 또 부르면 panel-open-limit. 입력 중이면 포커스는 그대로 둔다.
+   *  sso.token { fresh? } 는 { token, expiresIn } — SSO 로그인 계정의 IdP 토큰(identity 권한, 서비스 전용). 헤더 등에 직접 넣어 host.fetch 로 보낸다. 받아 둔 것을 다시 주고, 업무 서버가 401 이면 { fresh: true } 로 새로 받는다.
+   *  못 받으면 sso-not-logged-in(SSO 로그인 계정이 없다) · sso-reauth-required(다시 연결이 필요하다 — 앱이 알림을 띄운다) · sso-unavailable(게이트웨이에 못 닿았다). 토큰은 저장소 · 로그 · 패널 소식에 싣지 않는다.
    *  sso.reauth 는 앱 알림의 [다시 연결]처럼 브라우저로 SSO 다시 연결 화면을 연다(true, identity 권한) — 그 플러그인의 입력창 버튼 action 이 도는 동안(누른 뒤 30초까지)이나 패널에서 사용자가 누른 service.call 뒤 30초만(아니면 not-allowed). 누름 한 번에 브라우저 한 번 — 다시 연결이 이미 도는 중이면 새로 열지 않고 true. 계정이 없으면 sso-not-logged-in.
    *  sso.status 는 { loggedIn, reauthNeeded } — 다시 연결이 끝났는지 다시 묻는다. 토큰·로그인 키는 싣지 않는다.
    *  빠진 것: panel.args · panel.navigate(패널이 화면을 옮기는 것) · events.subscribe(ctx.on 을 쓴다) · service.call · service.list */
@@ -123,10 +125,9 @@ export interface ServiceHost {
    *  directory 를 주면 그 프로젝트의 패널에만. 값은 JSON 으로 오가는 것만(아니면 던진다) · 64KB 이하(넘으면 던진다) · 초당 20번(넘으면 말없이 버린다). 이름은 글자로 시작하는 64자 이하(글자 · 숫자 · _ . -) */
   panel: { emit(name: string, data: unknown, options?: { directory?: string }): void }
   /** 바깥으로 요청하는 안내된 길 — host.call('network.fetch') 를 Response 로 감쌌다: manifest 의 network 권한이 있으면 사용자 허용 없이 어느 주소로든 나간다 — 어디로 보낼지는 플러그인 책임이다(앱 자신의 주소만 address-reserved 로 거절). GET · POST(글 본문), 헤더는 content-type 만. 프로젝트별(scope "project") 서비스는 host.call 처럼 init.directory 가 필요하다.
-   *  init.auth 'sso' — 앱이 SSO 로그인 계정의 토큰을 Authorization: Bearer 로 붙여 보낸다(identity 권한이 더 있어야 한다, 없으면 permission-missing). 토큰 값은 서비스에 오지 않고, 서비스가 준 authorization 헤더는 버린다. 서버가 401 이면 앱이 토큰을 한 번 새로 받아 다시 보낸다.
-   *  토큰을 못 받으면 ServiceCallError: sso-not-logged-in(SSO 로그인 계정이 없다) · sso-reauth-required(다시 연결이 필요하다 — 앱이 사용자에게 알림을 띄운다) · sso-unavailable(게이트웨이에 못 닿았다 — 잠시 뒤 다시). 옛 앱(identity 권한을 모르는 앱)은 이 권한이 든 플러그인을 설치하지 않는다.
+   *  SSO 로그인 계정으로 부르려면 host.call('sso.token') 으로 받은 토큰을 headers 에 직접 넣는다(옛 init.auth 'sso' 는 없앴다 — 주면 params-invalid).
    *  직접 fetch · WebSocket · node:http · https · http2 · net · tls · dns · dgram 은 설치 검사가 거절한다(글자 점검이라 완전하지 않다 — 서비스는 앱과 같은 프로세스라 최종 강제는 해시 고정 · 동의 · 리뷰 몫) */
-  fetch(url: string | URL, init?: { method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: string; directory?: string; auth?: 'sso' }): Promise<Response>
+  fetch(url: string | URL, init?: { method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: string; directory?: string }): Promise<Response>
   /** 문서 저장소(컬렉션 + JSON 문서) — 이력 · 요약 · 상태를 목록 · 조건 조회로 두고 지운다(베타, api 2). 권한은 없다(storage 와 같은 급) — 플러그인마다 따로이고, 프로젝트별(scope "project") 서비스는 프로젝트마다 따로라 options.directory 가 있어야 한다(없으면 not-on).
    *  옛 앱(service.api 1 까지만 아는 앱)의 host 에는 없다 — `host.db` 가 있나 보고 파일 같은 대체 길로 물러날 수 있다. 데이터는 "다시 만들 수 있는 색인 · 이력 · 상태" 로 둔다(저장소 파일이 깨지면 앱이 옆으로 치우고 빈 채로 시작한다). 한도: 문서 하나 256KB · 컬렉션 20개(플러그인·프로젝트당) · 컬렉션당 문서 50,000개 · 플러그인 총 200MB(모든 프로젝트 몫의 합). 넘으면 ServiceCallError(doc-too-big · collection-limit · collection-full · db-full), 모양이 틀리면 params-invalid */
   db?: ServiceDbApi
