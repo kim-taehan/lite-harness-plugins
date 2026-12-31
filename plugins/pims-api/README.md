@@ -30,6 +30,6 @@
 - 묶기: `node plugins/pims-api/build.mjs` → `build/pims-api.zip`, `--dir` 이면 `build/pims-api/` 폴더(앱 개발 모드가 연결한다).
 - 테스트: `npm test -- --project pims-api`.
 - 앱에서 본 것: 0.2.35 앱에서 GET `/api/common/users/info` 가 200(2026-12-02, 옛 `auth: 'sso'` 방식).
-- 0.3.0 부터 `sso.token` 이 있는 앱(desktop #2941)이 필요하다. 옛 앱에서는 [호출] 이 `method-unknown`(앱 업데이트 안내)이다. 새 방식은 아직 실제 pims 로 확인하지 않았다.
+- 0.3.0 부터 `sso.token` 이 있는 앱(desktop #2941)이 필요하다. 옛 앱에서는 [호출] 이 `method-unknown`(앱 업데이트 안내)이다. 0.2.49 앱에서 GET `/api/common/users/info` 200 확인(2026-12-31). 앱의 로그인 키가 SSO 로 받은 것이 아니면(비밀번호 로그인 · 직접 넣은 키) 게이트웨이가 403 → `sso-not-sso-login`(desktop #2943) — "SSO 로 다시 로그인" 안내.
 - 앱에서 못 본 것: POST 와 [재인증] · 로그인 상태 — `sso.reauth` · `sso.status` 는 desktop #2832(0.2.36)부터다(옛 앱은 `method-unknown` 안내). `sso.reauth` 는 패널이 보이고 포커스가 있을 때 사용자가 누른 `service.call` 뒤 30초 안에만 된다(아니면 `not-allowed`). 패널은 가짜 부모 창으로 GET · POST 본문 검사 · 재인증 흐름만 확인했다.
 - 배포: `categories.json` 에 `dev-tool`. 머지 뒤 `npm run release -- pims-api` (docs/guides/publish.md).

@@ -422,7 +422,7 @@ async function callAsMe(url, directory) {
 - manifest `permissions` 에 `identity` 가 있어야 한다(보내려면 `network` 도). 설치 확인 창에 "로그인 토큰 사용" 으로 보이고, 없으면 `permission-missing`. **서비스 전용** — 패널(iframe)은 직접 부를 수 없다. 서비스가 `service.call` 답이나 `host.panel.emit` 으로 토큰을 패널에 넘기는 것은 앱이 막지 않으니 넘기지 않는다(플러그인 책임).
 - 앱이 받아 둔 토큰을 기한 동안 다시 준다. `{ fresh: true }` 면 버리고 새로 받는다 — 업무 서버가 401 일 때만 쓴다.
 - 토큰은 그 사용자 본인의 사내 로그인이다. 저장소(`storage` · `host.db`) · 로그 · 패널 소식에 싣지 말고, 그 토큰을 받기로 한 서버에만 보낸다.
-- 토큰을 못 받으면 `ServiceCallError` 를 던진다: `sso-not-logged-in`(SSO 로그인 계정이 없다) · `sso-reauth-required`(다시 연결이 필요하다 — 앱이 "SSO 다시 연결이 필요합니다 [다시 연결]" 알림을 띄우고, 사용자가 다시 연결하면 알림이 사라진다) · `sso-unavailable`(게이트웨이에 못 닿았다 — 잠시 뒤 다시).
+- 토큰을 못 받으면 `ServiceCallError` 를 던진다: `sso-not-logged-in`(SSO 로그인 계정이 없다) · `sso-not-sso-login`(로그인은 돼 있지만 비밀번호 로그인이나 직접 넣은 키라 SSO 로 받은 키가 아니다 — 사용자에게 "설정에서 SSO 로 다시 로그인" 을 안내한다, #2943) · `sso-reauth-required`(다시 연결이 필요하다 — 앱이 "SSO 다시 연결이 필요합니다 [다시 연결]" 알림을 띄우고, 사용자가 다시 연결하면 알림이 사라진다) · `sso-unavailable`(게이트웨이에 못 닿았다 — 잠시 뒤 다시).
 - 가짜 host: `calls: { 'sso.token': ({ fresh }) => ({ token: 'test-token', expiresIn: 3600 }) }` 로 흉내 낸다. 실패 길은 그 함수에서 `throw new ServiceCallError('sso-reauth-required')`.
 
 ### SSO 다시 연결 — `sso.reauth` · `sso.status` (권한 `identity`)

@@ -195,7 +195,7 @@ function isAppOnlyServiceEvent(event) {
  *  llm.ask { prompt } → { text } 는 앱의 기본 모델에 한 번 묻는다(llm 권한 필요, 위 LLM_ASK_* 제한 — 횟수·동시 수 넘으면 llm-limit).
  *  project.exportFile { path, name? } → { saved, name? } 는 프로젝트 안 파일 하나를 사용자가 저장 창에서 고른 곳에 복사한다(project 권한, 고른 경로는 돌려주지 않는다). 서비스 전용 — 패널은 부르지 못한다.
  *  sso.token { fresh? } → { token, expiresIn } 은 SSO 로그인 계정의 IdP 토큰(identity 권한, #2941 — 사용자 결정 2026-12-31). 서비스 전용 — 패널은 부르지 못한다. 받아 둔 것을 다시 주고, fresh: true 면 새로 받는다(업무 서버가 401 일 때).
- *  실패는 sso-not-logged-in · sso-reauth-required(앱이 다시 연결 알림을 띄운다) · sso-unavailable.
+ *  실패는 sso-not-logged-in · sso-not-sso-login(SSO 가 아닌 방식으로 로그인돼 있다 — SSO 로 다시 로그인, #2943) · sso-reauth-required(앱이 다시 연결 알림을 띄운다) · sso-unavailable.
  *  sso.reauth → true 는 앱 알림의 [다시 연결]과 같이 브라우저로 SSO 다시 연결 화면을 연다(identity 권한 — 사용자가 그 플러그인을 누른 직후에만(입력창 버튼 action 중 · 패널에서 누른 service.call 뒤 30초), 아니면 not-allowed · 계정이 없으면 sso-not-logged-in),
  *  sso.status → { loggedIn, reauthNeeded } 로 끝났는지 다시 묻는다(#2830). 로그인 키는 어느 결과에도 싣지 않는다.
  *  db.get · set · delete · list · query · batch · usage 는 플러그인 하나의 문서 저장소(host.db, 권한 없이 — storage 와 같은 급, 아래 SERVICE_DB_LIMITS 한도). 서비스 전용이라 패널은 부르지 못한다(PANEL_CALL_METHODS 에 없다).

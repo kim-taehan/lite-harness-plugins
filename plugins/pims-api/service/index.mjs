@@ -6,6 +6,7 @@ const PIMS_ORIGIN = 'https://npims-dev.skax.co.kr'
 /** 앱이 주는 오류 코드 → 패널에 보일 문구. 없는 코드는 코드 그대로 보인다 */
 const MESSAGES = {
   'sso-not-logged-in': '앱에 SSO 로 로그인하지 않았습니다. 설정에서 SSO 로그인을 한 뒤 다시 시도하세요.',
+  'sso-not-sso-login': '앱이 SSO 가 아닌 방식(비밀번호 로그인 · 직접 넣은 키)으로 로그인돼 있어 SSO 토큰을 받을 수 없습니다. 설정에서 SSO 로 다시 로그인한 뒤 다시 시도하세요.',
   'sso-reauth-required': '로그인이 만료됐습니다. [재인증] 을 누르고 브라우저에서 로그인한 뒤 다시 호출하세요.',
   'sso-unavailable': '게이트웨이가 로그인 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.',
   'not-allowed': '재인증은 버튼을 누른 직후에만 시작할 수 있습니다. [재인증] 을 다시 누르세요.',
