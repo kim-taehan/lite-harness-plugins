@@ -76,7 +76,7 @@ describe('pims-api 서비스', () => {
     expect(await fake.call('get', { path: '/x' })).toMatchObject({ ok: true, status: 500, body: 'oops' })
   })
 
-  it.each(['sso-not-logged-in', 'sso-reauth-required', 'sso-unavailable', 'method-unknown'])('토큰을 못 받은 앱 오류 %s 를 안내 문구로 바꾸고 pims 에 보내지 않는다', async (code) => {
+  it.each(['sso-not-logged-in', 'sso-not-sso-login', 'sso-reauth-required', 'sso-unavailable', 'method-unknown'])('토큰을 못 받은 앱 오류 %s 를 안내 문구로 바꾸고 pims 에 보내지 않는다', async (code) => {
     const seen: unknown[] = []
     const result = await start((params) => { seen.push(params); return { status: 200, body: '' } }, failWith(code)).call('get', { path: '/x' })
     expect(result).toMatchObject({ ok: false, code })

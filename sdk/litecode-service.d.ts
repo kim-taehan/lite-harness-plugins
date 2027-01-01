@@ -116,7 +116,7 @@ export interface ServiceHost {
    *  target 'current' 는 사용자가 이 플러그인의 입력창 버튼을 눌러 그 action 이 도는 동안(누른 뒤 30초까지) · 이 플러그인이 마이크를 연 동안과 닫힌 뒤 30초만 된다(판정은 플러그인 단위, 아니면 not-allowed). 못 하면 no-conversation · read-only · not-ready(send 인데 모델이 없거나 승인 · 질문 카드 — 글은 입력창에 남는다).
    *  panel.open 은 자기 탭을 오른쪽 패널에 열거나 앞으로 가져온다(권한 없이) — 사용자가 설정 > 플러그인에서 끄면 panel-open-off, 10초 안에 또 부르면 panel-open-limit. 입력 중이면 포커스는 그대로 둔다.
    *  sso.token { fresh? } 는 { token, expiresIn } — SSO 로그인 계정의 IdP 토큰(identity 권한, 서비스 전용). 헤더 등에 직접 넣어 host.fetch 로 보낸다. 받아 둔 것을 다시 주고, 업무 서버가 401 이면 { fresh: true } 로 새로 받는다.
-   *  못 받으면 sso-not-logged-in(SSO 로그인 계정이 없다) · sso-reauth-required(다시 연결이 필요하다 — 앱이 알림을 띄운다) · sso-unavailable(게이트웨이에 못 닿았다). 토큰은 저장소 · 로그 · 패널 소식에 싣지 않는다.
+   *  못 받으면 sso-not-logged-in(SSO 로그인 계정이 없다) · sso-not-sso-login(로그인은 돼 있지만 SSO 로 받은 키가 아니다 — 사용자에게 SSO 로 다시 로그인하라고 안내) · sso-reauth-required(다시 연결이 필요하다 — 앱이 알림을 띄운다) · sso-unavailable(게이트웨이에 못 닿았다). 토큰은 저장소 · 로그 · 패널 소식에 싣지 않는다.
    *  sso.reauth 는 앱 알림의 [다시 연결]처럼 브라우저로 SSO 다시 연결 화면을 연다(true, identity 권한) — 그 플러그인의 입력창 버튼 action 이 도는 동안(누른 뒤 30초까지)이나 패널에서 사용자가 누른 service.call 뒤 30초만(아니면 not-allowed). 누름 한 번에 브라우저 한 번 — 다시 연결이 이미 도는 중이면 새로 열지 않고 true. 계정이 없으면 sso-not-logged-in.
    *  sso.status 는 { loggedIn, reauthNeeded } — 다시 연결이 끝났는지 다시 묻는다. 토큰·로그인 키는 싣지 않는다.
    *  빠진 것: panel.args · panel.navigate(패널이 화면을 옮기는 것) · events.subscribe(ctx.on 을 쓴다) · service.call · service.list */

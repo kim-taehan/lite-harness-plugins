@@ -240,12 +240,14 @@ const SSO = {
   ok:      { pin: 'ok',   t: '로그인됨', s: '' },
   reauth:  { pin: 'warn', t: '재인증 필요', tc: 'warn', s: '토큰 만료', cut: 'w' },
   none:    { pin: 'idle', t: '로그인 안 됨', s: '', cut: 'off' },
+  notsso:  { pin: 'warn', t: 'SSO 로그인 아님', tc: 'warn', s: '설정에서 SSO 로 다시 로그인', cut: 'off' },
   unk:     { pin: 'bad',  t: '확인 못 함', tc: 'bad', s: '로그인 서버 응답 없음', cut: '' },
   busy:    { pin: 'run',  t: '브라우저에서 로그인하세요…', s: '', cut: 'w' },
 }
 // 앱 오류 코드 → 로그인 상태와 안내 상자
 const ERRORS = {
   'sso-not-logged-in': { sso: 'none', box: 'tip', t: '앱에 SSO 로그인이 안 돼 있습니다' },
+  'sso-not-sso-login': { sso: 'notsso', box: 'warn', t: 'SSO 가 아닌 방식으로 로그인돼 있습니다' },
   'sso-reauth-required': { sso: 'reauth', box: 'warn', t: '로그인이 만료됐습니다' },
   'sso-unavailable': { sso: 'unk', box: 'bad', t: '로그인 서버에 닿지 못했습니다' },
 }
